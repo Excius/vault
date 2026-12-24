@@ -43,7 +43,6 @@ export function QuickAddModal({
   const pools = useFinanceStore((s) => s.pools);
   const poolMovements = useFinanceStore((s) => s.poolMovements);
   const categories = useFinanceStore((s) => s.categories);
-  const goals = useFinanceStore((s) => s.goals);
   const quickPresets = useFinanceStore((s) => s.quickPresets);
   const addTransaction = useFinanceStore((s) => s.addTransaction);
 
@@ -53,7 +52,6 @@ export function QuickAddModal({
   const [accountId, setAccountId] = useState<string>('');
   const [toAccountId, setToAccountId] = useState<string>('');
   const [categoryId, setCategoryId] = useState<string>('cat_food');
-  const [goalId, setGoalId] = useState<string>('');
   const [overflowPoolId, setOverflowPoolId] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -65,7 +63,6 @@ export function QuickAddModal({
     setCategoryId(preset.categoryId);
     setAccountId(preset.accountId || accounts[0]?.id || '');
     setToAccountId('');
-    setGoalId('');
     setError(null);
   };
 
@@ -169,7 +166,7 @@ export function QuickAddModal({
               : null,
           categoryId: type === 'transfer' ? 'cat_transfer' : categoryId || null,
           subcategoryId: null,
-          goalId: type === 'savings' || type === 'investment' ? goalId || null : null,
+          goalId: null,
           description: fallbackDesc,
           notes: null,
           tags: [],
@@ -182,7 +179,6 @@ export function QuickAddModal({
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setAmountInput('');
       setDescription('');
-      setGoalId('');
       setOverflowPoolId('');
       onClose();
     } catch (e) {
@@ -453,39 +449,6 @@ export function QuickAddModal({
                           ]}
                         >
                           {cat.name}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </>
-            ) : null}
-
-            {(type === 'savings' || type === 'investment') && goals.length > 0 ? (
-              <>
-                <Text style={[styles.label, { color: colors.textSecondary }]}>Link Goal (optional)</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={styles.rowScroll}>
-                  {goals.map((g) => {
-                    const selected = g.id === goalId;
-                    return (
-                      <Pressable
-                        key={g.id}
-                        onPress={() => setGoalId(selected ? '' : g.id)}
-                        style={[
-                          styles.chip,
-                          {
-                            backgroundColor: selected ? colors.accentSoft : colors.surfaceSubtle,
-                            borderColor: selected ? colors.accent : colors.border,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.chipText,
-                            { color: selected ? colors.accent : colors.textSecondary },
-                          ]}
-                        >
-                          {g.name}
                         </Text>
                       </Pressable>
                     );

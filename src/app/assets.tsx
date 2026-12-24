@@ -7,11 +7,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from 'react-native';
 import { EditableItemCard } from '../components/ui/EditableItemCard';
 import { Badge, Button, Card, EmptyState, InputField, SectionHeader } from '../components/ui/Primitives';
+import { calculateAccountBalances } from '../engine/calculations';
 import { formatPaise, paiseToInputString, parseInrToPaise } from '../engine/money';
 import { calculatePoolBalances, summarizePoolTotals } from '../engine/pools';
 import { useTheme } from '../hooks/useTheme';
@@ -32,11 +34,14 @@ const ASSET_KINDS: { key: AssetKind; label: string }[] = [
 export default function AssetsScreen() {
   const { colors } = useTheme();
   const assets = useFinanceStore((s) => s.assets);
+  const accounts = useFinanceStore((s) => s.accounts).filter((a) => a.isActive && a.type !== 'credit_card');
+  const transactions = useFinanceStore((s) => s.transactions);
   const pools = useFinanceStore((s) => s.pools);
   const poolMovements = useFinanceStore((s) => s.poolMovements);
   const addAsset = useFinanceStore((s) => s.addAsset);
   const editAsset = useFinanceStore((s) => s.editAsset);
   const removeAsset = useFinanceStore((s) => s.removeAsset);
+  const addTransaction = useFinanceStore((s) => s.addTransaction);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Asset | null>(null);
@@ -45,6 +50,16 @@ export default function AssetsScreen() {
   const [contributed, setContributed] = useState('');
   const [currentValue, setCurrentValue] = useState('');
   const [notes, setNotes] = useState('');
+  const [deductFromBank, setDeductFromBank] = useState(true);
+  const [sourceAccountId, setSourceAccountId] = useState('');
+
+  const accountBalances = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of calculateAccountBalances(accounts, transactions)) {
+      map.set(s.account.id, s.currentBalancePaise);
+    }
+    return map;
+  }, [accounts, transactions]);
 
   const summary = useMemo(() => {
     const totalContributed = assets.reduce((s, a) => s + a.contributedPaise, 0);
@@ -65,6 +80,8 @@ export default function AssetsScreen() {
     setContributed('');
     setCurrentValue('');
     setNotes('');
+    setDeductFromBank(accounts.length > 0);
+    setSourceAccountId(accounts[0]?.id ?? '');
     setModalOpen(true);
   };
 
@@ -92,10 +109,44 @@ export default function AssetsScreen() {
         ...editing,
         name: name.trim(),
         kind,
-        contributedPaise: cPaise,
         currentValuePaise: vPaise,
         lastValuedAt: now,
         notes: notes.trim() || null,
+      });
+    } else if (deductFromBank) {
+      const accId = sourceAccountId || accounts[0]?.id;
+      if (!accId) {
+        Alert.alert('Select a source account');
+        return;
+      }
+      if (cPaise <= 0) {
+        Alert.alert('Enter a positive amount to invest');
+        return;
+      }
+      const avail = accountBalances.get(accId) ?? 0;
+      if (cPaise > avail) {
+        const accName = accounts.find((a) => a.id === accId)?.name ?? 'Account';
+        Alert.alert(
+          'Insufficient balance',
+          `${accName} only has ${formatPaise(Math.max(0, avail))} available.`
+        );
+        return;
+      }
+      // Routes through addTransaction so Bank, Investment Reserve Pool, and Holding ALL update together!
+      await addTransaction({
+        type: 'investment',
+        amountPaise: cPaise,
+        accountId: accId,
+        toAccountId: null,
+        categoryId: 'cat_investment',
+        subcategoryId: null,
+        goalId: null,
+        description: name.trim(),
+        notes: notes.trim() || null,
+        tags: [kind],
+        occurredAt: now,
+        isRecurring: false,
+        recurringRuleId: null,
       });
     } else {
       await addAsset({
@@ -219,9 +270,49 @@ export default function AssetsScreen() {
                   </Text>
                 </View>
               ) : (
-                <InputField label="Contributed Amount (₹)" placeholder="25000" keyboardType="decimal-pad" value={contributed} onChangeText={setContributed} />
+                <>
+                  <InputField label="Amount to Invest (₹)" placeholder="25000" keyboardType="decimal-pad" value={contributed} onChangeText={setContributed} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: SPACING.md }}>
+                    <Text style={[styles.sub, { color: colors.textPrimary, fontWeight: '600', flex: 1, paddingRight: SPACING.sm }]}>
+                      Deduct from bank & Investment Reserve
+                    </Text>
+                    <Switch value={deductFromBank} onValueChange={setDeductFromBank} />
+                  </View>
+                  {deductFromBank && accounts.length > 0 ? (
+                    <>
+                      <Text style={[styles.muted, { color: colors.textSecondary, marginBottom: 6 }]}>
+                        SOURCE ACCOUNT · INVEST POOL {formatPaise(Math.max(0, summary.investmentReservePaise))}
+                      </Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={{ marginBottom: SPACING.md }}>
+                        {accounts.map((acc) => {
+                          const selected = acc.id === (sourceAccountId || accounts[0]?.id);
+                          const bal = accountBalances.get(acc.id) ?? 0;
+                          return (
+                            <Pressable
+                              key={acc.id}
+                              onPress={() => setSourceAccountId(acc.id)}
+                              style={[
+                                styles.chip,
+                                {
+                                  backgroundColor: selected ? colors.accentSoft : colors.surfaceSubtle,
+                                  borderColor: selected ? colors.accent : colors.border,
+                                },
+                              ]}
+                            >
+                              <Text style={{ color: selected ? colors.accent : colors.textSecondary, fontWeight: '600', fontSize: FONT_SIZE.xs }}>
+                                {acc.name} ({formatPaise(Math.max(0, bal), { compact: true })})
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+                    </>
+                  ) : null}
+                </>
               )}
-              <InputField label="Present Value (₹, manual)" placeholder="27500" keyboardType="decimal-pad" value={currentValue} onChangeText={setCurrentValue} />
+              {editing || !deductFromBank ? (
+                <InputField label="Present Value (₹, manual)" placeholder="27500" keyboardType="decimal-pad" value={currentValue} onChangeText={setCurrentValue} />
+              ) : null}
               <InputField label="Notes (optional)" value={notes} onChangeText={setNotes} />
             </ScrollView>
             <View style={{ flexDirection: 'row', gap: SPACING.sm, marginTop: SPACING.md }}>

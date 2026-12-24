@@ -40,6 +40,7 @@ export default function OverviewScreen() {
   const categories = useFinanceStore((s) => s.categories);
   const assets = useFinanceStore((s) => s.assets);
   const debts = useFinanceStore((s) => s.debts);
+  const goals = useFinanceStore((s) => s.goals);
   const pools = useFinanceStore((s) => s.pools);
   const poolMovements = useFinanceStore((s) => s.poolMovements);
   const recoveryPlans = useFinanceStore((s) => s.recoveryPlans);
@@ -55,6 +56,7 @@ export default function OverviewScreen() {
     const poolViews = calculatePoolBalances(pools, poolMovements);
     const poolTotals = summarizePoolTotals(poolViews);
     const activePoolViews = poolViews.filter((v) => v.pool.isActive);
+    const totalGoalsSavedPaise = goals.reduce((s, g) => s + Math.max(0, g.currentAmountPaise), 0);
 
     const incomeBasis = cashflow.actualIncomePaise > 0 ? cashflow.actualIncomePaise : plannedIncome;
     const savingsRate =
@@ -87,16 +89,18 @@ export default function OverviewScreen() {
       mandatory,
       poolTotals,
       activePoolViews,
+      totalGoalsSavedPaise,
       savingsRate,
       insights,
       isFreshSetup,
-      unassignedPaise: netWorth.liquidAssetsPaise - poolTotals.totalAllocatedPaise,
+      unassignedPaise: netWorth.liquidAssetsPaise - poolTotals.totalAllocatedPaise - totalGoalsSavedPaise,
     };
   }, [
     accounts,
     transactions,
     assets,
     debts,
+    goals,
     pools,
     poolMovements,
     recoveryPlans,
@@ -280,6 +284,17 @@ export default function OverviewScreen() {
                   </Text>
                 </View>
               ))}
+              {data.totalGoalsSavedPaise > 0 ? (
+                <Pressable onPress={() => router.push('/goals')} style={[styles.listRow, { borderTopWidth: 1, borderTopColor: colors.border }]}>
+                  <View style={styles.rowLeft}>
+                    <Ionicons name="flag" size={18} color={colors.accent} />
+                    <Text style={[styles.rowLabel, { color: colors.textPrimary }]}>Goals Saved</Text>
+                  </View>
+                  <Text style={[styles.rowVal, { color: colors.accent }]}>
+                    {formatPaise(data.totalGoalsSavedPaise)}
+                  </Text>
+                </Pressable>
+              ) : null}
               <View style={[styles.listRow, { borderTopWidth: 1, borderTopColor: colors.border }]}>
                 <View style={styles.rowLeft}>
                   <Ionicons name="help-circle-outline" size={18} color={colors.textMuted} />
@@ -308,7 +323,7 @@ export default function OverviewScreen() {
                   Total Liquid Cash
                 </Text>
                 <Text style={[styles.rowVal, { color: colors.accent, fontWeight: '800' }]}>
-                  {formatPaise(data.poolTotals.totalAllocatedPaise + data.unassignedPaise)}
+                  {formatPaise(data.poolTotals.totalAllocatedPaise + data.totalGoalsSavedPaise + data.unassignedPaise)}
                 </Text>
               </View>
             </Card>

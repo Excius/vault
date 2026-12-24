@@ -70,6 +70,7 @@ export default function MoneyScreen() {
   const transactions = useFinanceStore((s) => s.transactions);
   const assets = useFinanceStore((s) => s.assets);
   const debts = useFinanceStore((s) => s.debts);
+  const goals = useFinanceStore((s) => s.goals);
   const pools = useFinanceStore((s) => s.pools);
   const poolMovements = useFinanceStore((s) => s.poolMovements);
   const recoveryPlans = useFinanceStore((s) => s.recoveryPlans);
@@ -134,7 +135,8 @@ export default function MoneyScreen() {
     const poolTotals = summarizePoolTotals(poolViews);
     const plannedIncome = calculatePlannedMonthlyIncome(incomeSources, selectedMonth);
     const mandatory = calculateMandatoryExpenses(recurringExpenses);
-    const unassignedPaise = netWorth.liquidAssetsPaise - poolTotals.totalAllocatedPaise;
+    const totalGoalsSavedPaise = goals.reduce((s, g) => s + Math.max(0, g.currentAmountPaise), 0);
+    const unassignedPaise = netWorth.liquidAssetsPaise - poolTotals.totalAllocatedPaise - totalGoalsSavedPaise;
 
     const requestedWithdraw = parseInrToPaise(needInput || '0') ?? 0;
     const withdrawalProposal = requestedWithdraw > 0 ? proposeWithdrawal(requestedWithdraw, poolViews) : null;
@@ -151,7 +153,7 @@ export default function MoneyScreen() {
       withdrawalProposal,
       rollovers,
     };
-  }, [accounts, transactions, assets, debts, pools, poolMovements, incomeSources, recurringExpenses, selectedMonth, needInput]);
+  }, [accounts, transactions, assets, debts, goals, pools, poolMovements, incomeSources, recurringExpenses, selectedMonth, needInput]);
 
   // ─── Account Handlers ───
   const openCreateAcc = () => {
