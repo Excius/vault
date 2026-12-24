@@ -83,9 +83,9 @@ async function runMigrationsAndSeed(db: SQLite.SQLiteDatabase): Promise<void> {
       );
     }
 
-    // Always ensure Bills Reserve system pool exists (v6 non-destructive migration)
-    const billsPool = DEFAULT_FINANCIAL_POOLS.find((p) => p.id === 'pool_bills');
-    if (billsPool) {
+    // Seed all default financial pools idempotently on both fresh & existing DBs.
+    // Using INSERT OR IGNORE preserves any pools the user has already customized.
+    for (const p of DEFAULT_FINANCIAL_POOLS) {
       await db.runAsync(
         `INSERT OR IGNORE INTO financial_pools (
           id, name, kind, description, icon, color, behavior, allocation_mode,
@@ -94,48 +94,24 @@ async function runMigrationsAndSeed(db: SQLite.SQLiteDatabase): Promise<void> {
           created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)`,
         [
-          billsPool.id, billsPool.name, billsPool.kind, billsPool.description,
-          billsPool.icon, billsPool.color, billsPool.behavior, billsPool.allocationMode,
-          billsPool.allocationValue, billsPool.withdrawalPriority, billsPool.isProtected,
-          billsPool.minBalancePaise, billsPool.targetBalancePaise, billsPool.rolloverTargetPoolId,
-          now, now,
+          p.id,
+          p.name,
+          p.kind,
+          p.description,
+          p.icon,
+          p.color,
+          p.behavior,
+          p.allocationMode,
+          p.allocationValue,
+          p.withdrawalPriority,
+          p.isProtected,
+          p.minBalancePaise,
+          p.targetBalancePaise,
+          p.rolloverTargetPoolId,
+          now,
+          now,
         ]
       );
-    }
-
-    // Seed default financial pools idempotently on both fresh & upgraded DBs
-    const poolCount = await db.getFirstAsync<{ cnt: number }>(
-      'SELECT COUNT(*) as cnt FROM financial_pools'
-    );
-    if ((poolCount?.cnt ?? 0) === 0) {
-      for (const p of DEFAULT_FINANCIAL_POOLS) {
-        await db.runAsync(
-          `INSERT OR IGNORE INTO financial_pools (
-            id, name, kind, description, icon, color, behavior, allocation_mode,
-            allocation_value, withdrawal_priority, is_protected, min_balance_paise,
-            target_balance_paise, rollover_target_pool_id, is_system, is_active,
-            created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)`,
-          [
-            p.id,
-            p.name,
-            p.kind,
-            p.description,
-            p.icon,
-            p.color,
-            p.behavior,
-            p.allocationMode,
-            p.allocationValue,
-            p.withdrawalPriority,
-            p.isProtected,
-            p.minBalancePaise,
-            p.targetBalancePaise,
-            p.rolloverTargetPoolId,
-            now,
-            now,
-          ]
-        );
-      }
     }
 
     if (!existingMigration) {
