@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { safePush } from '../../utils/nav';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -63,7 +63,7 @@ export default function PoolsScreen() {
             <View style={styles.heroHeader}>
               <Text style={styles.heroTitle}>Pools</Text>
               <Pressable
-                onPress={() => router.push('/pool/edit')}
+                onPress={() => safePush('/pool/edit')}
                 style={[styles.newPill, { backgroundColor: '#FFFFFF' }]}
                 accessibilityLabel="Create new pool"
               >
@@ -93,7 +93,7 @@ export default function PoolsScreen() {
                 <Text style={styles.heroSubMeta}>
                   {formatPaise(snapshot.unallocatedBalancePaise)} unallocated
                 </Text>
-                <Pressable onPress={() => router.push('/flow/allocate')}>
+                <Pressable onPress={() => safePush('/flow/allocate')}>
                   <Text style={styles.heroActionLink}>Allocate →</Text>
                 </Pressable>
               </View>
@@ -113,7 +113,7 @@ export default function PoolsScreen() {
               </Text>
             </View>
             <Pressable
-              onPress={() => router.push('/flow/month-review')}
+              onPress={() => safePush('/flow/month-review')}
               style={[styles.calloutBtn, SHADOW.soft, { backgroundColor: colors.calloutBtnBg }]}
             >
               <Text style={[TYPE.label, { color: colors.calloutBtnText }]}>Review</Text>
@@ -127,7 +127,7 @@ export default function PoolsScreen() {
               title="No active pools"
               message="Create purpose pools like Savings, Bills, or Lifestyle to organize your rupees."
               actionLabel="Create pool"
-              onAction={() => router.push('/pool/edit')}
+              onAction={() => safePush('/pool/edit')}
             />
           ) : (
             <View style={styles.bentoGrid}>
@@ -144,7 +144,7 @@ export default function PoolsScreen() {
                 return (
                   <Pressable
                     key={pb.pool.id}
-                    onPress={() => router.push(`/pool/${pb.pool.id}`)}
+                    onPress={() => safePush(`/pool/${pb.pool.id}`)}
                     style={({ pressed }) => [
                       styles.bentoTile,
                       {
@@ -236,7 +236,7 @@ export default function PoolsScreen() {
                     <React.Fragment key={pb.pool.id}>
                       {idx > 0 ? <Divider inset={68} /> : null}
                       <Pressable
-                        onPress={() => router.push(`/pool/${pb.pool.id}`)}
+                        onPress={() => safePush(`/pool/${pb.pool.id}`)}
                         style={styles.archivedRow}
                       >
                         <PoolBadge icon={pb.pool.icon} color={pb.pool.color} size={38} />

@@ -1,8 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { safePush } from '../../utils/nav';
 import React, { useMemo, useState } from 'react';
 import {
-  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { deleteTransactionCommand } from '../../application/commands';
 import { ActivityRow } from '../../design/components/ActivityRow';
+import { showDialog } from '../../design/components/ConfirmDialog';
 import {
   Divider,
   EmptyState,
@@ -107,23 +107,20 @@ export default function TransactionsScreen() {
   }, [filtered]);
 
   function confirmDelete(txId: string) {
-    Alert.alert(
-      'Delete transaction?',
-      'This will soft-delete the entry, record an audit trail, and reconcile affected balances immediately. Linked bills return to unpaid.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            if (!db) return;
-            await deleteTransactionCommand(db, txId);
-            await refresh();
-            setSelectedItem(null);
-          },
-        },
-      ]
-    );
+    showDialog({
+      title: 'Delete transaction?',
+      message:
+        'This soft-deletes the entry, saves an audit trail, and reconciles balances immediately. Linked bills return to unpaid.',
+      tone: 'danger',
+      icon: 'trash-outline',
+      confirmLabel: 'Delete',
+      onConfirm: async () => {
+        if (!db) return;
+        await deleteTransactionCommand(db, txId);
+        await refresh();
+        setSelectedItem(null);
+      },
+    });
   }
 
   return (
@@ -132,7 +129,7 @@ export default function TransactionsScreen() {
         <View style={styles.header}>
           <Text style={[TYPE.titleLarge, { color: colors.textPrimary }]}>Ledger</Text>
           <Pressable
-            onPress={() => router.push({ pathname: '/flow/entry', params: { type: 'expense' } })}
+            onPress={() => safePush({ pathname: '/flow/entry', params: { type: 'expense' } })}
             style={[styles.addBtn, { backgroundColor: colors.ink }]}
           >
             <Ionicons name="add" size={18} color={colors.onInk} />
@@ -226,7 +223,7 @@ export default function TransactionsScreen() {
             title="No matching entries"
             message="Adjust your filters or record a transaction to see it here."
             actionLabel="Record entry"
-            onAction={() => router.push({ pathname: '/flow/entry', params: { type: 'expense' } })}
+            onAction={() => safePush({ pathname: '/flow/entry', params: { type: 'expense' } })}
           />
         ) : (
           grouped.map(([month, bucket]) => (
@@ -295,7 +292,7 @@ export default function TransactionsScreen() {
                 onEdit={() => {
                   const id = selectedItem.transaction.id;
                   setSelectedItem(null);
-                  router.push({ pathname: '/flow/entry', params: { editId: id } });
+                  safePush({ pathname: '/flow/entry', params: { editId: id } });
                 }}
                 onDelete={() => confirmDelete(selectedItem.transaction.id)}
               />

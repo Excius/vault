@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import * as FileSystem from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { BackupMetadata, VaultStateData } from '../domain/types';
 import { backupEnvelopeSchema, backupPayloadSchema } from '../domain/validation';
 import { SqlDatabase } from '../persistence/db';
@@ -25,6 +25,7 @@ export interface BackupEnvelope {
 
 export interface BackupPreview {
   fileUri: string;
+  fileName: string;
   schemaVersion: number;
   createdAt: string;
   recordCount: number;
@@ -38,9 +39,8 @@ export interface BackupPreview {
   data: Omit<VaultStateData, 'backups'>;
 }
 
-function getBackupDirectory(): string {
-  const base = (FileSystem as unknown as { documentDirectory?: string | null }).documentDirectory ?? '';
-  return `${base}vault_v2_backups/`;
+function getBackupDirectory(): Directory {
+  return new Directory(Paths.document, 'vault_v2_backups');
 }
 
 function toHex(bytes: Uint8Array): string {
@@ -85,19 +85,22 @@ function countRecords(data: Omit<VaultStateData, 'backups'>): number {
     data.presets.length +
     data.billDefinitions.length +
     data.billInstances.length +
-    data.monthReviews.length
+    data.monthReviews.length +
+    (data.debts?.length ?? 0) +
+    (data.debtPayments?.length ?? 0)
   );
 }
 
-/**
- * Exports a versioned, checksum-verified local backup snapshot.
- * Optional passphrase obfuscates the payload locally using a salted SHA-256 stream
- * (note: native AES-256-GCM is recommended before uploading to any external cloud).
- */
-export async function createVerifiedBackup(
+async function buildSerializedEnvelope(
   db: SqlDatabase,
   options: { passphrase?: string } = {}
-): Promise<{ metadata: BackupMetadata; fileUri: string }> {
+): Promise<{
+  serialized: string;
+  fileName: string;
+  createdAt: string;
+  recordCount: number;
+  checksumSha256: string;
+}> {
   const state = await loadVaultState(db);
   const { backups: _ignored, ...exportData } = state;
   const plaintext = JSON.stringify(exportData);
@@ -135,20 +138,38 @@ export async function createVerifiedBackup(
     payload,
   };
 
-  const serialized = JSON.stringify(envelope);
+  const fileName = `vault_backup_${createdAt.replace(/[:.]/g, '-')}.json`;
+  return {
+    serialized: JSON.stringify(envelope),
+    fileName,
+    createdAt,
+    recordCount,
+    checksumSha256,
+  };
+}
+
+/**
+ * Exports a versioned, checksum-verified backup snapshot into app-private storage
+ * using the modern Expo SDK 58 File/Directory API.
+ */
+export async function createVerifiedBackup(
+  db: SqlDatabase,
+  options: { passphrase?: string } = {}
+): Promise<{ metadata: BackupMetadata; fileUri: string; fileName: string }> {
+  const { serialized, fileName, createdAt, recordCount, checksumSha256 } =
+    await buildSerializedEnvelope(db, options);
+
   const dir = getBackupDirectory();
-  try {
-    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
-  } catch {
-    // Directory already exists
+  if (!dir.exists) {
+    dir.create({ intermediates: true, idempotent: true });
   }
 
-  const fileName = `vault_backup_${createdAt.replace(/[:.]/g, '-')}.json`;
-  const fileUri = `${dir}${fileName}`;
-  await FileSystem.writeAsStringAsync(fileUri, serialized);
+  const file = new File(dir, fileName);
+  file.create({ overwrite: true });
+  await file.write(serialized);
 
   // Read back and verify checksum before recording success
-  const written = await FileSystem.readAsStringAsync(fileUri);
+  const written = await file.text();
   const parsed = backupEnvelopeSchema.parse(JSON.parse(written));
   if (parsed.checksumSha256 !== checksumSha256) {
     throw new Error('Backup verification failed after writing to disk.');
@@ -162,35 +183,85 @@ export async function createVerifiedBackup(
     checksumSha256,
     sizeBytes: written.length,
     status: 'verified',
-    destination: fileUri,
+    destination: file.uri,
   };
 
   await insertBackupMetadata(db, metadata);
   await upsertSetting(db, 'last_backup_at', createdAt);
-  return { metadata, fileUri };
+  return { metadata, fileUri: file.uri, fileName };
+}
+
+/**
+ * Lets the user pick any folder on Android (Downloads, Documents, Google Drive, etc.)
+ * and writes an existing or fresh verified backup JSON there.
+ */
+export async function exportBackupToPickedFolder(
+  sourceFileUri: string,
+  fileName: string
+): Promise<{ saved: boolean; folderName?: string }> {
+  const pickedDir = await Directory.pickDirectoryAsync();
+  const srcFile = new File(sourceFileUri);
+  const content = await srcFile.text();
+
+  const outFile = pickedDir.createFile(fileName, 'application/json');
+  await outFile.write(content);
+  return { saved: true, folderName: pickedDir.name || 'selected folder' };
+}
+
+/**
+ * Creates a fresh verified backup and immediately saves a copy into any user-selected
+ * folder (Downloads, Documents, or Google Drive).
+ */
+export async function createAndExportBackupToFolder(
+  db: SqlDatabase,
+  options: { passphrase?: string } = {}
+): Promise<{ metadata: BackupMetadata; folderName: string; fileName: string }> {
+  const local = await createVerifiedBackup(db, options);
+  const exported = await exportBackupToPickedFolder(local.fileUri, local.fileName);
+  return {
+    metadata: local.metadata,
+    folderName: exported.folderName ?? 'selected folder',
+    fileName: local.fileName,
+  };
 }
 
 export async function listLocalBackupFiles(): Promise<{ fileName: string; fileUri: string }[]> {
   try {
     const dir = getBackupDirectory();
-    const info = await FileSystem.getInfoAsync(dir);
-    if (!info.exists) return [];
-    const entries = await FileSystem.readDirectoryAsync(dir);
+    if (!dir.exists) return [];
+    const entries = dir.list();
     return entries
-      .filter((f) => f.endsWith('.json'))
-      .sort()
-      .reverse()
-      .map((fileName) => ({ fileName, fileUri: `${dir}${fileName}` }));
+      .filter((entry): entry is File => entry instanceof File && entry.name.endsWith('.json'))
+      .sort((a, b) => (a.name < b.name ? 1 : -1))
+      .map((f) => ({ fileName: f.name, fileUri: f.uri }));
   } catch {
     return [];
   }
 }
 
+export function deleteLocalBackupFile(fileUri: string): void {
+  const file = new File(fileUri);
+  if (file.exists) {
+    file.delete();
+  }
+}
+
+export async function pickExternalBackupFile(): Promise<{ fileUri: string; fileName: string } | null> {
+  const picked = await File.pickFileAsync({ mimeTypes: 'application/json' });
+  if (picked.canceled) return null;
+  return {
+    fileUri: picked.result.uri,
+    fileName: picked.result.name || 'backup.json',
+  };
+}
+
 export async function previewBackupFile(
   fileUri: string,
-  passphrase?: string
+  passphrase?: string,
+  fileName = 'backup.json'
 ): Promise<BackupPreview> {
-  const raw = await FileSystem.readAsStringAsync(fileUri);
+  const file = new File(fileUri);
+  const raw = await file.text();
   const envelope = backupEnvelopeSchema.parse(JSON.parse(raw));
 
   if (envelope.schemaVersion > SCHEMA_VERSION) {
@@ -224,6 +295,7 @@ export async function previewBackupFile(
 
   return {
     fileUri,
+    fileName,
     schemaVersion: envelope.schemaVersion,
     createdAt: envelope.createdAt,
     recordCount: envelope.recordCount,

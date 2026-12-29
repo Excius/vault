@@ -1,4 +1,3 @@
-import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -128,7 +127,6 @@ export function VaultSplash({
 
   return (
     <Animated.View style={[styles.overlay, { opacity: screenOpacity }]}>
-      <StatusBar style="light" />
       <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 100 100">
         <Defs>
           <LinearGradient id="vaultSplashGrad" x1="0" y1="0" x2="0.2" y2="1">

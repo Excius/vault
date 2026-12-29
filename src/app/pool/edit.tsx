@@ -64,6 +64,10 @@ export default function PoolEditScreen() {
   const [categoryIds, setCategoryIds] = useState<string[]>(existing?.categoryIds ?? []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [policyNotice, setPolicyNotice] = useState<string | null>(null);
+
+  const parsedTargetPaise = targetText.trim() ? parseInrToPaise(targetText) : null;
+  const hasValidTarget = parsedTargetPaise !== null && parsedTargetPaise > 0;
 
   function toggleCategory(catId: string) {
     setCategoryIds((prev) =>
@@ -80,21 +84,32 @@ export default function PoolEditScreen() {
       return;
     }
 
+    let resolvedAllocMode = allocMode;
     let suggestedAllocationValue = 0;
-    if (allocMode === 'fixed' && allocRaw.trim()) {
-      const p = parseInrToPaise(allocRaw);
-      if (p === null || p < 0) {
-        setError('Enter a valid suggested fixed amount.');
-        return;
+    if (allocMode === 'fixed') {
+      if (!allocRaw.trim()) {
+        resolvedAllocMode = 'none';
+      } else {
+        const p = parseInrToPaise(allocRaw);
+        if (p === null || p < 0) {
+          setError('Enter a valid suggested fixed amount.');
+          return;
+        }
+        if (p === 0) resolvedAllocMode = 'none';
+        else suggestedAllocationValue = p;
       }
-      suggestedAllocationValue = p;
-    } else if (allocMode === 'percentage' && allocRaw.trim()) {
-      const bps = parsePercentToBasisPoints(allocRaw);
-      if (bps === null) {
-        setError('Suggested percentage must be between 0% and 100%.');
-        return;
+    } else if (allocMode === 'percentage') {
+      if (!allocRaw.trim()) {
+        resolvedAllocMode = 'none';
+      } else {
+        const bps = parsePercentToBasisPoints(allocRaw);
+        if (bps === null) {
+          setError('Suggested percentage must be between 0% and 100%.');
+          return;
+        }
+        if (bps === 0) resolvedAllocMode = 'none';
+        else suggestedAllocationValue = bps;
       }
-      suggestedAllocationValue = bps;
     }
 
     setSaving(true);
@@ -106,7 +121,7 @@ export default function PoolEditScreen() {
         icon,
         color,
         targetBalancePaise: targetPaise,
-        suggestedAllocationMode: allocMode,
+        suggestedAllocationMode: resolvedAllocMode,
         suggestedAllocationValue,
         rolloverPolicy,
         categoryIds,
@@ -198,7 +213,17 @@ export default function PoolEditScreen() {
           label="Target balance (optional, ₹)"
           placeholder="e.g. 8000"
           value={targetText}
-          onChangeText={(t) => setTargetText(t.replace(/[^0-9.]/g, ''))}
+          onChangeText={(t) => {
+            const clean = t.replace(/[^0-9.]/g, '');
+            setTargetText(clean);
+            const nextParsed = clean.trim() ? parseInrToPaise(clean) : null;
+            if ((!nextParsed || nextParsed <= 0) && rolloverPolicy === 'maintain_target') {
+              setRolloverPolicy('accumulate');
+              setPolicyNotice('Target removed — rollover switched to Accumulate.');
+            } else if (nextParsed && nextParsed > 0) {
+              setPolicyNotice(null);
+            }
+          }}
           keyboardType="decimal-pad"
         />
 
@@ -206,9 +231,33 @@ export default function PoolEditScreen() {
         <View style={{ gap: SPACE.sm }}>
           <SectionLabel title="SUGGESTED ALLOCATION (OPTIONAL)" />
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            <FilterChip label="None" selected={allocMode === 'none'} onPress={() => setAllocMode('none')} />
-            <FilterChip label="Fixed ₹" selected={allocMode === 'fixed'} onPress={() => setAllocMode('fixed')} />
-            <FilterChip label="Percent %" selected={allocMode === 'percentage'} onPress={() => setAllocMode('percentage')} />
+            <FilterChip
+              label="None"
+              selected={allocMode === 'none'}
+              onPress={() => {
+                setAllocMode('none');
+                setAllocRaw('');
+                setError(null);
+              }}
+            />
+            <FilterChip
+              label="Fixed ₹"
+              selected={allocMode === 'fixed'}
+              onPress={() => {
+                if (allocMode !== 'fixed') setAllocRaw('');
+                setAllocMode('fixed');
+                setError(null);
+              }}
+            />
+            <FilterChip
+              label="Percent %"
+              selected={allocMode === 'percentage'}
+              onPress={() => {
+                if (allocMode !== 'percentage') setAllocRaw('');
+                setAllocMode('percentage');
+                setError(null);
+              }}
+            />
           </View>
           {allocMode !== 'none' ? (
             <Field
@@ -226,18 +275,27 @@ export default function PoolEditScreen() {
         {/* Rollover policy */}
         <View style={{ gap: SPACE.sm }}>
           <SectionLabel title="MONTH-END ROLLOVER POLICY" />
+          {policyNotice ? (
+            <Text style={[TYPE.caption, { color: colors.accent }]}>{policyNotice}</Text>
+          ) : null}
           {(Object.keys(ROLLOVER_POLICY_META) as RolloverPolicy[]).map((key) => {
             const meta = ROLLOVER_POLICY_META[key];
             const selected = rolloverPolicy === key;
+            const needsTarget = key === 'maintain_target' && !hasValidTarget;
             return (
               <Pressable
                 key={key}
-                onPress={() => setRolloverPolicy(key)}
+                disabled={needsTarget}
+                onPress={() => {
+                  setRolloverPolicy(key);
+                  setPolicyNotice(null);
+                }}
                 style={[
                   styles.policyRow,
                   {
                     backgroundColor: selected ? colors.accentSoft : colors.surface,
                     borderColor: selected ? colors.accent : colors.border,
+                    opacity: needsTarget ? 0.48 : 1,
                   },
                 ]}
               >
@@ -251,7 +309,9 @@ export default function PoolEditScreen() {
                     {meta.label}
                   </Text>
                   <Text style={[TYPE.caption, { color: colors.textSecondary }]}>
-                    {meta.description}
+                    {needsTarget
+                      ? 'Set a target balance above to use this policy.'
+                      : meta.description}
                   </Text>
                 </View>
               </Pressable>

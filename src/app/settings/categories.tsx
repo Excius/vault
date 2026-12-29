@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { deleteCategoryCommand, saveCategoryCommand } from '../../application/commands';
+import { showDialog } from '../../design/components/ConfirmDialog';
 import {
   Divider,
   Field,
@@ -43,18 +44,18 @@ export default function CategoriesScreen() {
   }
 
   function handleDelete(id: string, label: string) {
-    Alert.alert(`Delete "${label}"?`, 'Transactions using it remain untouched.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          if (!db) return;
-          await deleteCategoryCommand(db, id);
-          await refresh();
-        },
+    showDialog({
+      title: `Delete "${label}"?`,
+      message: 'Transactions using this category remain untouched.',
+      tone: 'danger',
+      icon: 'trash-outline',
+      confirmLabel: 'Delete',
+      onConfirm: async () => {
+        if (!db) return;
+        await deleteCategoryCommand(db, id);
+        await refresh();
       },
-    ]);
+    });
   }
 
   return (

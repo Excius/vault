@@ -165,6 +165,22 @@ export const backupEnvelopeSchema = z.object({
   payload: z.string().min(1),
 });
 
+export const debtInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  personName: z.string().trim().min(1, 'Person name is required').max(60),
+  direction: z.enum(['owed_to_me', 'i_owe']),
+  totalAmountPaise: paisePositiveSchema,
+  dueDate: isoDateSchema.nullable().optional(),
+  note: z.string().trim().max(240).nullable().optional(),
+});
+
+export const debtPaymentInputSchema = z.object({
+  debtId: z.string().min(1),
+  amountPaise: paisePositiveSchema,
+  paidDate: isoDateSchema,
+  note: z.string().trim().max(200).nullable().optional(),
+});
+
 export const backupPayloadSchema = z.object({
   pools: z.array(z.any()),
   categories: z.array(z.any()),
@@ -175,5 +191,7 @@ export const backupPayloadSchema = z.object({
   billDefinitions: z.array(z.any()),
   billInstances: z.array(z.any()),
   monthReviews: z.array(z.any()),
+  debts: z.array(z.any()).optional().default([]),
+  debtPayments: z.array(z.any()).optional().default([]),
   settings: z.record(z.string(), z.string()),
 });

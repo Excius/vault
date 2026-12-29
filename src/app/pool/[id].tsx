@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { safePush } from '../../utils/nav';
+import { Stack, useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { setPoolArchivedCommand } from '../../application/commands';
 import { ActivityRow } from '../../design/components/ActivityRow';
+import { showDialog } from '../../design/components/ConfirmDialog';
 import {
   Divider,
   FilterChip,
@@ -81,23 +83,20 @@ export default function PoolDetailScreen() {
       void setPoolArchivedCommand(db, pool.id, false).then(refresh);
       return;
     }
-    Alert.alert(
-      `Archive "${pool.name}"?`,
-      balance !== 0
-        ? `Its ${formatPaise(balance)} balance and complete transaction history will remain intact and reconciled. You can restore it or transfer funds out anytime.`
-        : 'All historical transactions and transfers remain preserved. You can unarchive this pool anytime.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Archive',
-          style: 'destructive',
-          onPress: async () => {
-            await setPoolArchivedCommand(db, pool.id, true);
-            await refresh();
-          },
-        },
-      ]
-    );
+    showDialog({
+      title: `Archive "${pool.name}"?`,
+      message:
+        balance !== 0
+          ? `Its ${formatPaise(balance)} balance and complete transaction history will remain intact and reconciled. You can restore it or transfer funds out anytime.`
+          : 'All historical transactions and transfers remain preserved. You can unarchive this pool anytime.',
+      tone: 'warning',
+      icon: 'archive-outline',
+      confirmLabel: 'Archive',
+      onConfirm: async () => {
+        await setPoolArchivedCommand(db, pool.id, true);
+        await refresh();
+      },
+    });
   }
 
   return (
@@ -107,7 +106,7 @@ export default function PoolDetailScreen() {
           title: pool.name,
           headerRight: () => (
             <Pressable
-              onPress={() => router.push({ pathname: '/pool/edit', params: { id: pool.id } })}
+              onPress={() => safePush({ pathname: '/pool/edit', params: { id: pool.id } })}
               hitSlop={10}
               style={{ paddingHorizontal: 8 }}
             >
@@ -193,7 +192,7 @@ export default function PoolDetailScreen() {
               icon="arrow-up-outline"
               variant="secondary"
               onPress={() =>
-                router.push({ pathname: '/flow/entry', params: { type: 'expense', poolId: pool.id } })
+                safePush({ pathname: '/flow/entry', params: { type: 'expense', poolId: pool.id } })
               }
               style={{ flex: 1 }}
             />
@@ -202,7 +201,7 @@ export default function PoolDetailScreen() {
               icon="swap-horizontal-outline"
               variant="secondary"
               onPress={() =>
-                router.push({ pathname: '/flow/transfer', params: { fromPoolId: pool.id } })
+                safePush({ pathname: '/flow/transfer', params: { fromPoolId: pool.id } })
               }
               style={{ flex: 1 }}
             />
@@ -210,7 +209,7 @@ export default function PoolDetailScreen() {
               label="Add"
               icon="add"
               onPress={() =>
-                router.push({ pathname: '/flow/transfer', params: { toPoolId: pool.id } })
+                safePush({ pathname: '/flow/transfer', params: { toPoolId: pool.id } })
               }
               style={{ flex: 1 }}
             />

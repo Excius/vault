@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
+import { safePush } from '../../utils/nav';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   deleteBillDefinitionCommand,
@@ -9,6 +10,7 @@ import {
   setBillSkippedCommand,
 } from '../../application/commands';
 import { selectBillsViewModel } from '../../application/selectors';
+import { showDialog } from '../../design/components/ConfirmDialog';
 import {
   Divider,
   PrimaryButton,
@@ -61,28 +63,31 @@ export default function BillDetailScreen() {
       await refresh();
       setShowLinkPicker(false);
     } catch (err) {
-      Alert.alert('Could not link expense', err instanceof Error ? err.message : 'Error');
+      showDialog({
+        title: 'Could not link expense',
+        message: err instanceof Error ? err.message : 'Unable to link this expense.',
+        tone: 'danger',
+        icon: 'alert-circle-outline',
+        cancelLabel: null,
+      });
     }
   }
 
   function handleDeleteRule() {
     if (!db) return;
-    Alert.alert(
-      `Delete "${definition.name}"?`,
-      'Removes this bill rule and unpaid instances. Existing paid expense transactions stay safely in your ledger.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            await deleteBillDefinitionCommand(db, definition.id);
-            await refresh();
-            router.back();
-          },
-        },
-      ]
-    );
+    showDialog({
+      title: `Delete "${definition.name}"?`,
+      message:
+        'Removes this bill rule and unpaid instances. Existing paid expense transactions stay safely in your ledger.',
+      tone: 'danger',
+      icon: 'trash-outline',
+      confirmLabel: 'Delete',
+      onConfirm: async () => {
+        await deleteBillDefinitionCommand(db, definition.id);
+        await refresh();
+        router.back();
+      },
+    });
   }
 
   return (
@@ -92,7 +97,7 @@ export default function BillDetailScreen() {
           title: definition.name,
           headerRight: () => (
             <Pressable
-              onPress={() => router.push({ pathname: '/bill/edit', params: { id: definition.id } })}
+              onPress={() => safePush({ pathname: '/bill/edit', params: { id: definition.id } })}
               hitSlop={10}
               style={{ paddingHorizontal: 8 }}
             >
@@ -160,7 +165,7 @@ export default function BillDetailScreen() {
               label="Record expense & mark paid"
               icon="checkmark-circle-outline"
               onPress={() =>
-                router.push({
+                safePush({
                   pathname: '/flow/entry',
                   params: {
                     type: 'expense',

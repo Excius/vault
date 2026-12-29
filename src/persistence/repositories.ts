@@ -5,6 +5,8 @@ import {
   BillDefinition,
   BillInstance,
   Category,
+  Debt,
+  DebtPayment,
   MonthReview,
   Pool,
   PoolTransfer,
@@ -82,6 +84,8 @@ export async function loadVaultState(db: SqlDatabase): Promise<VaultStateData> {
     billDefRows,
     billInstRows,
     reviewRows,
+    debtRows,
+    debtPaymentRows,
     settingRows,
     backupRows,
   ] = await Promise.all([
@@ -164,6 +168,26 @@ export async function loadVaultState(db: SqlDatabase): Promise<VaultStateData> {
       completed_at: string | null;
       updated_at: string;
     }>('SELECT * FROM month_reviews ORDER BY month_key DESC'),
+    db.getAllAsync<{
+      id: string;
+      person_name: string;
+      direction: Debt['direction'];
+      total_amount_paise: number;
+      paid_amount_paise: number;
+      due_date: string | null;
+      note: string | null;
+      is_settled: number;
+      created_at: string;
+      updated_at: string;
+    }>('SELECT * FROM debts ORDER BY is_settled ASC, created_at DESC'),
+    db.getAllAsync<{
+      id: string;
+      debt_id: string;
+      amount_paise: number;
+      paid_date: string;
+      note: string | null;
+      created_at: string;
+    }>('SELECT * FROM debt_payments ORDER BY paid_date DESC, created_at DESC'),
     db.getAllAsync<{ key: string; value: string }>('SELECT key, value FROM app_settings'),
     db.getAllAsync<{
       id: string;
@@ -294,6 +318,28 @@ export async function loadVaultState(db: SqlDatabase): Promise<VaultStateData> {
     updatedAt: r.updated_at,
   }));
 
+  const debts: Debt[] = debtRows.map((d) => ({
+    id: d.id,
+    personName: d.person_name,
+    direction: d.direction,
+    totalAmountPaise: d.total_amount_paise,
+    paidAmountPaise: d.paid_amount_paise,
+    dueDate: d.due_date,
+    note: d.note,
+    isSettled: d.is_settled === 1,
+    createdAt: d.created_at,
+    updatedAt: d.updated_at,
+  }));
+
+  const debtPayments: DebtPayment[] = debtPaymentRows.map((p) => ({
+    id: p.id,
+    debtId: p.debt_id,
+    amountPaise: p.amount_paise,
+    paidDate: p.paid_date,
+    note: p.note,
+    createdAt: p.created_at,
+  }));
+
   const settings: Record<string, string> = {};
   for (const s of settingRows) settings[s.key] = s.value;
 
@@ -318,6 +364,8 @@ export async function loadVaultState(db: SqlDatabase): Promise<VaultStateData> {
     billDefinitions,
     billInstances,
     monthReviews,
+    debts,
+    debtPayments,
     settings,
     backups,
   };
@@ -393,6 +441,8 @@ export async function replaceAllDataFromBackup(
       DELETE FROM pool_categories;
       DELETE FROM allocation_presets;
       DELETE FROM month_reviews;
+      DELETE FROM debt_payments;
+      DELETE FROM debts;
       DELETE FROM pools;
       DELETE FROM categories;
       DELETE FROM app_settings;
@@ -565,6 +615,35 @@ export async function replaceAllDataFromBackup(
         `INSERT INTO month_reviews (month_key, status, snapshot_json, completed_at, updated_at)
          VALUES (?, ?, ?, ?, ?)`,
         [mr.monthKey, mr.status, mr.snapshotJson, mr.completedAt ?? null, mr.updatedAt]
+      );
+    }
+
+    for (const d of data.debts ?? []) {
+      await db.runAsync(
+        `INSERT INTO debts (
+          id, person_name, direction, total_amount_paise, paid_amount_paise,
+          due_date, note, is_settled, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          d.id,
+          d.personName,
+          d.direction,
+          d.totalAmountPaise,
+          d.paidAmountPaise ?? 0,
+          d.dueDate ?? null,
+          d.note ?? null,
+          d.isSettled ? 1 : 0,
+          d.createdAt,
+          d.updatedAt,
+        ]
+      );
+    }
+
+    for (const dp of data.debtPayments ?? []) {
+      await db.runAsync(
+        `INSERT INTO debt_payments (id, debt_id, amount_paise, paid_date, note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [dp.id, dp.debtId, dp.amountPaise, dp.paidDate, dp.note ?? null, dp.createdAt]
       );
     }
 

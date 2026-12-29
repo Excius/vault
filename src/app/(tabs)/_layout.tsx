@@ -1,8 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Tabs, usePathname } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Tabs } from 'expo-router';
+import React, { useEffect, useRef } from 'react';
+import { Animated, Easing, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../design/theme';
 import { RADIUS, SHADOW } from '../../design/tokens';
@@ -20,11 +19,23 @@ function FloatingTabIcon({
   activeFg: string;
   inactiveFg: string;
 }) {
+  const scale = useRef(new Animated.Value(focused ? 1 : 0.86)).current;
+
+  useEffect(() => {
+    Animated.spring(scale, {
+      toValue: focused ? 1 : 0.86,
+      tension: 120,
+      friction: 14,
+      useNativeDriver: true,
+    }).start();
+  }, [focused, scale]);
+
   return (
-    <View
+    <Animated.View
       style={[
         styles.circle,
         focused ? { backgroundColor: activeBg } : null,
+        { transform: [{ scale }] },
       ]}
     >
       <Ionicons
@@ -32,25 +43,42 @@ function FloatingTabIcon({
         size={21}
         color={focused ? activeFg : inactiveFg}
       />
-    </View>
+    </Animated.View>
   );
 }
 
 export default function TabsLayout() {
-  const { colors, isDark } = useTheme();
-  const pathname = usePathname();
+  const { colors } = useTheme();
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const bottomOffset = Math.max(14, insets.bottom + 8);
-  const isLightHeader = pathname.includes('transactions');
 
   return (
-    <>
-      <StatusBar style={isLightHeader && !isDark ? 'dark' : 'light'} />
-      <Tabs
+    <Tabs
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: colors.bg },
         tabBarShowLabel: false,
+        sceneStyleInterpolator: ({ current }) => ({
+          sceneStyle: {
+            opacity: 1,
+            transform: [
+              {
+                translateX: current.progress.interpolate({
+                  inputRange: [-1, 0, 1],
+                  outputRange: [-width, 0, width],
+                }),
+              },
+            ],
+          },
+        }),
+        transitionSpec: {
+          animation: 'timing',
+          config: {
+            duration: 320,
+            easing: Easing.bezier(0.22, 1, 0.36, 1),
+          },
+        },
         tabBarStyle: [
           styles.floatingBar,
           SHADOW.floating,
@@ -168,7 +196,6 @@ export default function TabsLayout() {
         }}
       />
     </Tabs>
-    </>
   );
 }
 

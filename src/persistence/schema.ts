@@ -2,7 +2,7 @@ import { STARTER_CATEGORIES, STARTER_POOLS } from '../domain/constants';
 import { SqlDatabase } from './db';
 
 export const VAULT_DB_NAME = 'vault_v2.db';
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const SCHEMA_V1_SQL = `
 PRAGMA foreign_keys = ON;
@@ -169,6 +169,29 @@ CREATE TABLE IF NOT EXISTS backup_metadata (
   destination TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS debts (
+  id TEXT PRIMARY KEY NOT NULL,
+  person_name TEXT NOT NULL,
+  direction TEXT NOT NULL CHECK (direction IN ('owed_to_me', 'i_owe')),
+  total_amount_paise INTEGER NOT NULL CHECK (total_amount_paise > 0),
+  paid_amount_paise INTEGER NOT NULL DEFAULT 0 CHECK (paid_amount_paise >= 0),
+  due_date TEXT,
+  note TEXT,
+  is_settled INTEGER NOT NULL DEFAULT 0 CHECK (is_settled IN (0, 1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS debt_payments (
+  id TEXT PRIMARY KEY NOT NULL,
+  debt_id TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  paid_date TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (debt_id) REFERENCES debts(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(occurred_date DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tx_pool ON transactions(pool_id);
 CREATE INDEX IF NOT EXISTS idx_tx_type ON transactions(type);
@@ -180,6 +203,8 @@ CREATE INDEX IF NOT EXISTS idx_tr_to ON pool_transfers(to_pool_id);
 CREATE INDEX IF NOT EXISTS idx_tr_month ON pool_transfers(month_key);
 CREATE INDEX IF NOT EXISTS idx_bill_inst_due ON bill_instances(due_date);
 CREATE INDEX IF NOT EXISTS idx_bill_inst_status ON bill_instances(status);
+CREATE INDEX IF NOT EXISTS idx_debts_settled ON debts(is_settled);
+CREATE INDEX IF NOT EXISTS idx_debt_payments_debt ON debt_payments(debt_id);
 `;
 
 export async function initializeSchemaAndSeed(db: SqlDatabase): Promise<void> {
@@ -237,6 +262,12 @@ export async function initializeSchemaAndSeed(db: SqlDatabase): Promise<void> {
         ['default_bills_pool_id', 'pool_bills', now]
       );
 
+      await db.runAsync(
+        'INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [SCHEMA_VERSION, now]
+      );
+    } else if (existing.version < SCHEMA_VERSION) {
+      // Non-destructive upgrade (tables created idempotently above)
       await db.runAsync(
         'INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [SCHEMA_VERSION, now]

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { safePush } from '../../utils/nav';
 import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -61,6 +61,20 @@ export default function HomeScreen() {
     return m;
   }, [data.transactions, currentMonth]);
 
+  const debtSummary = useMemo(() => {
+    let toTake = 0;
+    let toGive = 0;
+    let openCount = 0;
+    for (const d of data.debts) {
+      if (d.isSettled) continue;
+      openCount += 1;
+      const rem = Math.max(0, d.totalAmountPaise - d.paidAmountPaise);
+      if (d.direction === 'owed_to_me') toTake += rem;
+      else toGive += rem;
+    }
+    return { toTake, toGive, openCount };
+  }, [data.debts]);
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView
@@ -96,7 +110,7 @@ export default function HomeScreen() {
                   </Pressable>
                 ) : null}
                 <Pressable
-                  onPress={() => router.push('/settings')}
+                  onPress={() => safePush('/settings')}
                   style={[styles.heroCircleBtn, { backgroundColor: colors.heroGlass, borderColor: colors.heroGlassBorder }]}
                   accessibilityLabel="Settings"
                 >
@@ -127,13 +141,13 @@ export default function HomeScreen() {
                 <View style={[styles.flowPill, { backgroundColor: colors.heroGlass }]}>
                   <Ionicons name="trending-up" size={12} color="#8DF2C4" />
                   <Text style={styles.flowPillText}>
-                    +{money(vm.monthCashflow.incomePaise)} in
+                    {money(vm.monthCashflow.incomePaise)} in
                   </Text>
                 </View>
                 <View style={[styles.flowPill, { backgroundColor: colors.heroGlass }]}>
                   <Ionicons name="trending-down" size={12} color="#FFB4B4" />
                   <Text style={styles.flowPillText}>
-                    −{money(vm.monthCashflow.netExpensePaise)} spent
+                    {money(vm.monthCashflow.netExpensePaise)} spent
                   </Text>
                 </View>
               </View>
@@ -153,11 +167,11 @@ export default function HomeScreen() {
                 height={6}
               />
               <View style={styles.heroSplitNums}>
-                <Pressable onPress={() => router.push('/flow/allocate')}>
+                <Pressable onPress={() => safePush('/flow/allocate')}>
                   <Text style={styles.heroMiniLabel}>Unallocated</Text>
                   <Text style={styles.heroMiniVal}>{money(vm.snapshot.unallocatedBalancePaise)}</Text>
                 </Pressable>
-                <Pressable onPress={() => router.push('/(tabs)/pools')} style={{ alignItems: 'flex-end' }}>
+                <Pressable onPress={() => safePush('/(tabs)/pools')} style={{ alignItems: 'flex-end' }}>
                   <Text style={styles.heroMiniLabel}>In Pools</Text>
                   <Text style={styles.heroMiniVal}>{money(vm.snapshot.totalAllocatedPaise)}</Text>
                 </Pressable>
@@ -167,7 +181,7 @@ export default function HomeScreen() {
             {/* Frosted Pill Action Bar */}
             <View style={styles.heroActions}>
               <Pressable
-                onPress={() => router.push({ pathname: '/flow/entry', params: { type: 'income' } })}
+                onPress={() => safePush({ pathname: '/flow/entry', params: { type: 'income' } })}
                 style={({ pressed }) => [
                   styles.heroPrimaryBtn,
                   { backgroundColor: colors.heroGlass, borderColor: colors.heroGlassBorder, opacity: pressed ? 0.78 : 1 },
@@ -177,7 +191,7 @@ export default function HomeScreen() {
                 <Text style={styles.heroBtnText}>Income</Text>
               </Pressable>
               <Pressable
-                onPress={() => router.push({ pathname: '/flow/entry', params: { type: 'expense' } })}
+                onPress={() => safePush({ pathname: '/flow/entry', params: { type: 'expense' } })}
                 style={({ pressed }) => [
                   styles.heroPrimaryBtn,
                   { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF', opacity: pressed ? 0.85 : 1 },
@@ -187,7 +201,7 @@ export default function HomeScreen() {
                 <Text style={[styles.heroBtnText, { color: colors.heroTop }]}>Expense</Text>
               </Pressable>
               <Pressable
-                onPress={() => router.push('/flow/transfer')}
+                onPress={() => safePush('/flow/transfer')}
                 style={({ pressed }) => [
                   styles.heroIconAction,
                   { backgroundColor: colors.heroGlass, borderColor: colors.heroGlassBorder, opacity: pressed ? 0.78 : 1 },
@@ -214,7 +228,7 @@ export default function HomeScreen() {
                 </Text>
               </View>
               <Pressable
-                onPress={() => router.push({ pathname: '/flow/entry', params: { type: 'opening_balance' } })}
+                onPress={() => safePush({ pathname: '/flow/entry', params: { type: 'opening_balance' } })}
                 style={[styles.calloutBtn, { backgroundColor: colors.calloutBtnBg }]}
               >
                 <Text style={[TYPE.label, { color: colors.calloutBtnText }]}>Start</Text>
@@ -234,7 +248,7 @@ export default function HomeScreen() {
                 </Text>
               </View>
               <Pressable
-                onPress={() => router.push('/flow/allocate')}
+                onPress={() => safePush('/flow/allocate')}
                 style={[styles.calloutBtn, SHADOW.soft, { backgroundColor: colors.calloutBtnBg }]}
               >
                 <Text style={[TYPE.label, { color: colors.calloutBtnText }]}>Allocate</Text>
@@ -246,7 +260,7 @@ export default function HomeScreen() {
           {vm.previousUnreviewedMonth ? (
             <Pressable
               onPress={() =>
-                router.push({ pathname: '/flow/month-review', params: { month: vm.previousUnreviewedMonth! } })
+                safePush({ pathname: '/flow/month-review', params: { month: vm.previousUnreviewedMonth! } })
               }
               style={[styles.reviewBanner, { backgroundColor: colors.warningSoft }]}
             >
@@ -262,7 +276,7 @@ export default function HomeScreen() {
           <View>
             <View style={styles.sectionHeader}>
               <Text style={[TYPE.titleMedium, { color: colors.textPrimary }]}>Pools</Text>
-              <Pressable onPress={() => router.push('/(tabs)/pools')} hitSlop={8}>
+              <Pressable onPress={() => safePush('/(tabs)/pools')} hitSlop={8}>
                 <Text style={[TYPE.label, { color: colors.textMuted }]}>View All</Text>
               </Pressable>
             </View>
@@ -273,7 +287,7 @@ export default function HomeScreen() {
                 title="No active pools"
                 message="Create a pool to start setting money aside by purpose."
                 actionLabel="Create pool"
-                onAction={() => router.push('/pool/edit')}
+                onAction={() => safePush('/pool/edit')}
               />
             ) : (
               <View style={styles.bentoGrid}>
@@ -286,7 +300,7 @@ export default function HomeScreen() {
                   return (
                     <Pressable
                       key={pb.pool.id}
-                      onPress={() => router.push(`/pool/${pb.pool.id}`)}
+                      onPress={() => safePush(`/pool/${pb.pool.id}`)}
                       style={({ pressed }) => [
                         styles.bentoTile,
                         {
@@ -355,7 +369,7 @@ export default function HomeScreen() {
                 <Text style={[TYPE.titleMedium, { color: colors.textPrimary }]}>
                   Upcoming Bills
                 </Text>
-                <Pressable onPress={() => router.push('/(tabs)/bills')} hitSlop={8}>
+                <Pressable onPress={() => safePush('/(tabs)/bills')} hitSlop={8}>
                   <Text style={[TYPE.label, { color: colors.textMuted }]}>View All</Text>
                 </Pressable>
               </View>
@@ -366,7 +380,7 @@ export default function HomeScreen() {
                     <React.Fragment key={v.instance.id}>
                       {idx > 0 ? <Divider inset={62} /> : null}
                       <Pressable
-                        onPress={() => router.push(`/bill/${v.instance.id}`)}
+                        onPress={() => safePush(`/bill/${v.instance.id}`)}
                         style={({ pressed }) => [
                           styles.billRow,
                           { backgroundColor: pressed ? colors.surfacePressed : 'transparent' },
@@ -397,11 +411,32 @@ export default function HomeScreen() {
             </View>
           ) : null}
 
+          {/* Open Debts Summary (only shown when active) */}
+          {debtSummary.openCount > 0 ? (
+            <Pressable
+              onPress={() => safePush('/settings/debts')}
+              style={[styles.reviewBanner, { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border }]}
+            >
+              <PoolBadge icon="people-outline" color={colors.accent} size={36} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[TYPE.label, { color: colors.textPrimary }]}>
+                  Debts & IOUs ({debtSummary.openCount})
+                </Text>
+                <Text style={[TYPE.caption, TYPE.tabular, { color: colors.textSecondary }]}>
+                  {debtSummary.toTake > 0 ? `Take ${money(debtSummary.toTake)}` : ''}
+                  {debtSummary.toTake > 0 && debtSummary.toGive > 0 ? ' · ' : ''}
+                  {debtSummary.toGive > 0 ? `Give ${money(debtSummary.toGive)}` : ''}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
+
           {/* Recent Transactions */}
           <View>
             <View style={styles.sectionHeader}>
               <Text style={[TYPE.titleMedium, { color: colors.textPrimary }]}>Recent Activity</Text>
-              <Pressable onPress={() => router.push('/(tabs)/transactions')} hitSlop={8}>
+              <Pressable onPress={() => safePush('/(tabs)/transactions')} hitSlop={8}>
                 <Text style={[TYPE.label, { color: colors.textMuted }]}>View All</Text>
               </Pressable>
             </View>
@@ -420,7 +455,7 @@ export default function HomeScreen() {
                       item={item}
                       poolMap={poolMap}
                       categoryMap={categoryMap}
-                      onPress={() => router.push('/(tabs)/transactions')}
+                      onPress={() => safePush('/(tabs)/transactions')}
                     />
                   </React.Fragment>
                 ))

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { showDialog } from '../../design/components/ConfirmDialog';
 import {
   Field,
   PrimaryButton,
@@ -58,7 +59,13 @@ export default function SecuritySettingsScreen() {
       setHasPin(true);
       setNewPin('');
       setConfirmPin('');
-      Alert.alert('PIN enabled', 'Your PIN is stored as a salted hash in Android secure storage.');
+      showDialog({
+        title: 'PIN enabled',
+        message: 'Your PIN is stored as a salted hash in Android secure storage.',
+        tone: 'income',
+        icon: 'shield-checkmark-outline',
+        cancelLabel: null,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save PIN.');
     } finally {
@@ -67,19 +74,19 @@ export default function SecuritySettingsScreen() {
   }
 
   function handleDisable() {
-    Alert.alert('Disable App Lock?', 'Anyone with access to this phone will be able to open Vault.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Disable',
-        style: 'destructive',
-        onPress: async () => {
-          await removePin();
-          await setSetting(SETTING_KEYS.PIN_LOCK_ENABLED, 'false');
-          await setSetting(SETTING_KEYS.BIOMETRICS_ENABLED, 'false');
-          setHasPin(false);
-        },
+    showDialog({
+      title: 'Disable App Lock?',
+      message: 'Anyone with access to this phone will be able to open Vault.',
+      tone: 'danger',
+      icon: 'lock-open-outline',
+      confirmLabel: 'Disable',
+      onConfirm: async () => {
+        await removePin();
+        await setSetting(SETTING_KEYS.PIN_LOCK_ENABLED, 'false');
+        await setSetting(SETTING_KEYS.BIOMETRICS_ENABLED, 'false');
+        setHasPin(false);
       },
-    ]);
+    });
   }
 
   return (

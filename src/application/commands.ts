@@ -8,6 +8,7 @@ import {
   AllocationPreset,
   BillDefinition,
   Category,
+  Debt,
   ISODate,
   MonthKey,
   Paise,
@@ -19,6 +20,8 @@ import {
   allocationCommitSchema,
   billDefinitionInputSchema,
   categoryInputSchema,
+  debtInputSchema,
+  debtPaymentInputSchema,
   poolInputSchema,
   presetInputSchema,
   transactionInputSchema,
@@ -947,4 +950,104 @@ export async function skipMonthReviewCommand(
      VALUES (?, 'skipped', ?, NULL, ?)`,
     [monthKey, JSON.stringify(summaries), now]
   );
+}
+
+// ─── Debts & IOUs (Owed to me / I owe — separate from wallet cash balance) ────
+
+export async function saveDebtCommand(
+  db: SqlDatabase,
+  rawInput: unknown
+): Promise<Debt> {
+  const input = debtInputSchema.parse(rawInput);
+  const now = new Date().toISOString();
+  const id = input.id ?? createId('debt');
+
+  await db.withTransactionAsync(async () => {
+    const existing = await db.getFirstAsync<{ id: string; paid_amount_paise: number }>(
+      'SELECT id, paid_amount_paise FROM debts WHERE id = ?',
+      [id]
+    );
+    if (existing) {
+      const settled = existing.paid_amount_paise >= input.totalAmountPaise ? 1 : 0;
+      await db.runAsync(
+        `UPDATE debts
+         SET person_name = ?, direction = ?, total_amount_paise = ?,
+             due_date = ?, note = ?, is_settled = ?, updated_at = ?
+         WHERE id = ?`,
+        [
+          input.personName,
+          input.direction,
+          input.totalAmountPaise,
+          input.dueDate ?? null,
+          input.note ?? null,
+          settled,
+          now,
+          id,
+        ]
+      );
+    } else {
+      await db.runAsync(
+        `INSERT INTO debts (
+          id, person_name, direction, total_amount_paise, paid_amount_paise,
+          due_date, note, is_settled, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 0, ?, ?, 0, ?, ?)`,
+        [
+          id,
+          input.personName,
+          input.direction,
+          input.totalAmountPaise,
+          input.dueDate ?? null,
+          input.note ?? null,
+          now,
+          now,
+        ]
+      );
+    }
+  });
+
+  const state = await loadVaultState(db);
+  return state.debts.find((d) => d.id === id)!;
+}
+
+export async function recordDebtPaymentCommand(
+  db: SqlDatabase,
+  rawInput: unknown
+): Promise<void> {
+  const input = debtPaymentInputSchema.parse(rawInput);
+  const now = new Date().toISOString();
+
+  await db.withTransactionAsync(async () => {
+    const row = await db.getFirstAsync<{
+      total_amount_paise: number;
+      paid_amount_paise: number;
+    }>('SELECT total_amount_paise, paid_amount_paise FROM debts WHERE id = ?', [input.debtId]);
+    if (!row) throw new Error('Debt record not found.');
+
+    const remaining = Math.max(0, row.total_amount_paise - row.paid_amount_paise);
+    if (remaining <= 0) {
+      throw new Error('This debt is already fully settled.');
+    }
+    if (input.amountPaise > remaining) {
+      throw new Error(
+        `Payment exceeds remaining balance (${formatPaise(remaining)} left).`
+      );
+    }
+
+    const nextPaid = row.paid_amount_paise + input.amountPaise;
+    const isSettled = nextPaid >= row.total_amount_paise ? 1 : 0;
+
+    await db.runAsync(
+      `INSERT INTO debt_payments (id, debt_id, amount_paise, paid_date, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [createId('dpay'), input.debtId, input.amountPaise, input.paidDate, input.note ?? null, now]
+    );
+    await db.runAsync(
+      'UPDATE debts SET paid_amount_paise = ?, is_settled = ?, updated_at = ? WHERE id = ?',
+      [nextPaid, isSettled, now, input.debtId]
+    );
+  });
+}
+
+export async function deleteDebtCommand(db: SqlDatabase, debtId: string): Promise<void> {
+  await db.runAsync('DELETE FROM debts WHERE id = ?', [debtId]);
 }

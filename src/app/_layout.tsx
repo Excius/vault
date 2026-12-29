@@ -4,11 +4,12 @@ import { PlusJakartaSans_600SemiBold } from '@expo-google-fonts/plus-jakarta-san
 import { PlusJakartaSans_700Bold } from '@expo-google-fonts/plus-jakarta-sans/700Bold';
 import { PlusJakartaSans_800ExtraBold } from '@expo-google-fonts/plus-jakarta-sans/800ExtraBold';
 import { useFonts } from 'expo-font';
-import { Stack } from 'expo-router';
+import { Stack, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { DialogHost } from '../design/components/ConfirmDialog';
 import { LockScreen } from '../design/components/LockScreen';
 import { VaultSplash } from '../design/components/VaultSplash';
 import { ThemeProvider, useTheme } from '../design/theme';
@@ -16,8 +17,11 @@ import { FONT, SPACE, TYPE } from '../design/tokens';
 import { SETTING_KEYS } from '../domain/constants';
 import { useVaultStore } from '../state/useVaultStore';
 
+const DARK_HERO_PATHS = new Set(['/', '/pools', '/insights', '/bills']);
+
 function AppShell() {
   const { colors, isDark } = useTheme();
+  const pathname = usePathname();
   const [fontsLoaded, fontError] = useFonts({
     PlusJakartaSans_400Regular,
     PlusJakartaSans_500Medium,
@@ -51,6 +55,9 @@ function AppShell() {
   }, [markBackgrounded, handleForegrounded]);
 
   const appReady = hydrated && (fontsLoaded || Boolean(fontError));
+  const hasDarkHero =
+    !splashDone || (appReady && !isLocked && DARK_HERO_PATHS.has(pathname));
+  const statusBarStyle = hasDarkHero || isDark ? 'light' : 'dark';
 
   if (error) {
     return (
@@ -73,7 +80,7 @@ function AppShell() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <StatusBar style={statusBarStyle} />
       {!appReady ? null : isLocked ? (
         <LockScreen biometricsEnabled={biometricsEnabled} onUnlocked={unlock} />
       ) : (
@@ -84,20 +91,21 @@ function AppShell() {
             headerShadowVisible: false,
             headerTitleStyle: { fontFamily: FONT.bold, fontSize: 17 },
             contentStyle: { backgroundColor: colors.bg },
-            animation: 'slide_from_right',
+            animation: 'ios_from_right',
+            animationDuration: 340,
           }}
         >
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="flow/entry" options={{ title: 'Record Entry', presentation: 'modal', animation: 'slide_from_bottom' }} />
-          <Stack.Screen name="flow/allocate" options={{ title: 'Allocate Funds', presentation: 'modal', animation: 'slide_from_bottom' }} />
-          <Stack.Screen name="flow/transfer" options={{ title: 'Transfer', presentation: 'modal', animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: 'fade' }} />
+          <Stack.Screen name="flow/entry" options={{ title: 'Record Entry', presentation: 'modal', animation: 'slide_from_bottom', animationDuration: 360 }} />
+          <Stack.Screen name="flow/allocate" options={{ title: 'Allocate Funds', presentation: 'modal', animation: 'slide_from_bottom', animationDuration: 360 }} />
+          <Stack.Screen name="flow/transfer" options={{ title: 'Transfer', presentation: 'modal', animation: 'slide_from_bottom', animationDuration: 360 }} />
           <Stack.Screen name="flow/month-review" options={{ title: 'Month-End Review' }} />
           <Stack.Screen name="pool/[id]" options={{ title: 'Pool' }} />
-          <Stack.Screen name="pool/edit" options={{ title: 'Pool Settings', presentation: 'modal', animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="pool/edit" options={{ title: 'Pool Settings', presentation: 'modal', animation: 'slide_from_bottom', animationDuration: 360 }} />
           <Stack.Screen name="bill/[id]" options={{ title: 'Bill Details' }} />
-          <Stack.Screen name="bill/edit" options={{ title: 'Bill', presentation: 'modal', animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="bill/edit" options={{ title: 'Bill', presentation: 'modal', animation: 'slide_from_bottom', animationDuration: 360 }} />
           <Stack.Screen name="settings/index" options={{ title: 'Settings' }} />
-          <Stack.Screen name="settings/presets" options={{ title: 'Allocation Presets' }} />
+          <Stack.Screen name="settings/debts" options={{ title: 'Debts & IOUs' }} />
           <Stack.Screen name="settings/categories" options={{ title: 'Categories' }} />
           <Stack.Screen name="settings/security" options={{ title: 'App Lock' }} />
           <Stack.Screen name="settings/backup" options={{ title: 'Backup & Restore' }} />
@@ -106,6 +114,7 @@ function AppShell() {
       {!splashDone ? (
         <VaultSplash ready={appReady} onFinished={() => setSplashDone(true)} />
       ) : null}
+      <DialogHost />
     </View>
   );
 }

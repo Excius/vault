@@ -19,6 +19,8 @@ const EMPTY_DATA: VaultStateData = {
   billDefinitions: [],
   billInstances: [],
   monthReviews: [],
+  debts: [],
+  debtPayments: [],
   settings: {},
   backups: [],
 };

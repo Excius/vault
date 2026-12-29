@@ -226,3 +226,40 @@ test('IST midnight UTC-boundary transfers stay in their declared local monthKey'
   const hist = computePoolBalanceHistory('p_sav', [], trs, '2026-12', 2);
   assert.deepEqual(hist.map((h) => h.balancePaise), [0, 500000]);
 });
+
+test('Debt & payment validation enforces positive integer paise and valid directions', async () => {
+  const { debtInputSchema, debtPaymentInputSchema } = await import('../src/domain/validation');
+  assert.equal(
+    debtInputSchema.safeParse({
+      personName: 'Rahul',
+      direction: 'owed_to_me',
+      totalAmountPaise: 250000,
+      dueDate: '2027-01-15',
+    }).success,
+    true
+  );
+  assert.equal(
+    debtInputSchema.safeParse({
+      personName: '',
+      direction: 'i_owe',
+      totalAmountPaise: 50000,
+    }).success,
+    false
+  );
+  assert.equal(
+    debtInputSchema.safeParse({
+      personName: 'Priya',
+      direction: 'owed_to_me',
+      totalAmountPaise: 0,
+    }).success,
+    false
+  );
+  assert.equal(
+    debtPaymentInputSchema.safeParse({
+      debtId: 'debt_1',
+      amountPaise: 100.5,
+      paidDate: '2026-12-30',
+    }).success,
+    false
+  );
+});

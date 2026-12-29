@@ -3,7 +3,6 @@ import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import {
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -19,6 +18,7 @@ import {
   editTransactionCommand,
   recordTransactionCommand,
 } from '../../application/commands';
+import { showDialog } from '../../design/components/ConfirmDialog';
 import { DateStepperField } from '../../design/components/DateStepperField';
 import {
   Field,
@@ -163,12 +163,12 @@ export default function EntryScreen() {
         await editTransactionCommand(db, editingTx.id, {
           amountPaise: signedPaise,
           poolId: type === 'income' || type === 'opening_balance' ? null : poolId,
-          categoryId,
+          categoryId: type === 'opening_balance' || type === 'correction' ? null : categoryId,
           payee: payee.trim() || null,
           note: note.trim() || null,
           occurredDate,
-          allowOverride,
-          overrideReason: overrideReason.trim() || null,
+          allowOverride: wouldExceedPool ? allowOverride : false,
+          overrideReason: wouldExceedPool && allowOverride ? overrideReason.trim() || null : null,
         });
         await refresh();
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -180,14 +180,14 @@ export default function EntryScreen() {
         type,
         amountPaise: signedPaise,
         poolId: type === 'income' || type === 'opening_balance' ? null : poolId,
-        categoryId,
+        categoryId: type === 'opening_balance' || type === 'correction' ? null : categoryId,
         billInstanceId: params.billInstanceId ?? null,
         payee: payee.trim() || null,
         note: note.trim() || null,
         occurredDate,
         occurredTime: getCurrentTimeHHMM(),
-        allowOverride,
-        overrideReason: overrideReason.trim() || null,
+        allowOverride: wouldExceedPool ? allowOverride : false,
+        overrideReason: wouldExceedPool && allowOverride ? overrideReason.trim() || null : null,
       });
       await refresh();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -278,9 +278,16 @@ export default function EntryScreen() {
                   label={t.label}
                   selected={type === t.key}
                   onPress={() => {
+                    if (t.key !== type) {
+                      setCategoryId(null);
+                      setAllowOverride(false);
+                      setOverrideReason('');
+                      if (t.key === 'expense' || t.key === 'refund') {
+                        setPoolId((prev) => prev ?? activePools[0]?.id ?? null);
+                      }
+                    }
                     setType(t.key);
                     setError(null);
-                    setAllowOverride(false);
                   }}
                 />
               ))}
@@ -514,14 +521,15 @@ export default function EntryScreen() {
                 const chosenPool = activePools.find((p) => p.id === poolId);
                 const isNonBills = chosenPool && !chosenPool.name.toLowerCase().includes('bill');
                 if (isNonBills) {
-                  Alert.alert(
-                    `Pay from ${chosenPool.name}?`,
-                    'This bill will be recorded against a pool other than Bills and explicitly noted.',
-                    [
-                      { text: 'Cancel', style: 'cancel' },
-                      { text: 'Confirm & pay', onPress: () => void handleSave() },
-                    ]
-                  );
+                  showDialog({
+                    title: `Pay from ${chosenPool.name}?`,
+                    message:
+                      'This bill will be recorded against a pool other than Bills and explicitly noted.',
+                    tone: 'warning',
+                    icon: 'swap-horizontal-outline',
+                    confirmLabel: 'Confirm & pay',
+                    onConfirm: () => handleSave(),
+                  });
                   return;
                 }
               }

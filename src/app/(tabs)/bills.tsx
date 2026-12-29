@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { safePush } from '../../utils/nav';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -48,7 +48,7 @@ export default function BillsScreen() {
             <View style={styles.heroHeader}>
               <Text style={styles.heroTitle}>Bills</Text>
               <Pressable
-                onPress={() => router.push('/bill/edit')}
+                onPress={() => safePush('/bill/edit')}
                 style={[styles.newPill, { backgroundColor: '#FFFFFF' }]}
               >
                 <Ionicons name="add" size={16} color={colors.heroTop} />
@@ -96,7 +96,7 @@ export default function BillsScreen() {
                 </Text>
               </View>
               <Pressable
-                onPress={() => router.push('/flow/allocate')}
+                onPress={() => safePush('/flow/allocate')}
                 style={[styles.calloutBtn, SHADOW.soft, { backgroundColor: colors.calloutBtnBg }]}
               >
                 <Text style={[TYPE.label, { color: colors.calloutBtnText }]}>Allocate</Text>
@@ -162,7 +162,7 @@ export default function BillsScreen() {
                     : 'Bills appear here once you link or record a real expense.'
               }
               actionLabel={tab === 'upcoming' ? 'Add bill' : undefined}
-              onAction={tab === 'upcoming' ? () => router.push('/bill/edit') : undefined}
+              onAction={tab === 'upcoming' ? () => safePush('/bill/edit') : undefined}
             />
           ) : (
             <SurfaceGroup style={{ borderRadius: RADIUS.lg }}>
@@ -170,7 +170,7 @@ export default function BillsScreen() {
                 <React.Fragment key={v.instance.id}>
                   {idx > 0 ? <Divider inset={66} /> : null}
                   <Pressable
-                    onPress={() => router.push(`/bill/${v.instance.id}`)}
+                    onPress={() => safePush(`/bill/${v.instance.id}`)}
                     style={({ pressed }) => [
                       styles.row,
                       { backgroundColor: pressed ? colors.surfacePressed : 'transparent' },

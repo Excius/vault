@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { safePush } from '../../utils/nav';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
@@ -24,21 +25,10 @@ import {
 } from '../../design/components/Primitives';
 import { useTheme } from '../../design/theme';
 import { FONT, RADIUS, SPACE, TYPE } from '../../design/tokens';
-import {
-  applyPresetToLines,
-  evaluateAllocation,
-} from '../../domain/allocation';
+import { evaluateAllocation } from '../../domain/allocation';
 import { getCurrentMonthKey } from '../../domain/dates';
-import { computeLedgerSnapshot } from '../../domain/ledger';
-import {
-  basisPointsToInputString,
-  formatBasisPoints,
-  formatPaise,
-  paiseToInputString,
-  parseInrToPaise,
-  parsePercentToBasisPoints,
-} from '../../domain/money';
-import { AllocationPreset } from '../../domain/types';
+import { computeLedgerSnapshot, getPoolBalancePaise } from '../../domain/ledger';
+import { basisPointsToInputString, formatBasisPoints, formatPaise, paiseToInputString, parseInrToPaise, parsePercentToBasisPoints } from '../../domain/money';
 import { useVaultStore } from '../../state/useVaultStore';
 
 interface EditableLine {
@@ -66,7 +56,7 @@ export default function AllocateScreen() {
   const [baseAmountPaise, setBaseAmountPaise] = useState(
     paramBase > 0 && paramBase <= maxBase ? paramBase : maxBase
   );
-  const [windowMode, setWindowMode] = useState<'this_month' | 'next_30_days'>('this_month');
+  const [windowMode, setWindowMode] = useState<'this_week' | 'this_month' | 'next_30_days'>('this_month');
   const [showBillDetails, setShowBillDetails] = useState(false);
   const [dismissedBillsTip, setDismissedBillsTip] = useState(false);
   const [note, setNote] = useState('');
@@ -120,24 +110,6 @@ export default function AllocateScreen() {
       [poolId]: { ...(prev[poolId] ?? { mode: 'fixed', raw: '' }), ...next },
     }));
     setError(null);
-  }
-
-  function applyPreset(preset: AllocationPreset) {
-    const applied = applyPresetToLines(preset, activePools);
-    const next: Record<string, EditableLine> = {};
-    for (const p of activePools) next[p.id] = { mode: 'fixed', raw: '' };
-    for (const item of applied) {
-      next[item.poolId] = {
-        mode: item.mode,
-        raw:
-          item.mode === 'fixed'
-            ? paiseToInputString(item.value)
-            : basisPointsToInputString(item.value),
-      };
-    }
-    setLines(next);
-    setError(null);
-    void Haptics.selectionAsync();
   }
 
   function applyPoolSuggestions() {
@@ -279,7 +251,12 @@ export default function AllocateScreen() {
                 : `Bills pool already covers ${formatPaise(billsRec.totalDueInWindowPaise)} of upcoming bills.`}
             </Text>
 
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              <FilterChip
+                label="This week"
+                selected={windowMode === 'this_week'}
+                onPress={() => setWindowMode('this_week')}
+              />
               <FilterChip
                 label="This month"
                 selected={windowMode === 'this_month'}
@@ -334,29 +311,24 @@ export default function AllocateScreen() {
           </View>
         ) : null}
 
-        {/* Saved Presets & Pool Rules */}
+        {/* Single-source Pool Rules shortcut */}
         <View style={{ gap: SPACE.sm }}>
           <SectionLabel
-            title="SUGGESTIONS & PRESETS"
-            actionLabel="Manage"
-            onAction={() => router.push('/settings/presets')}
+            title="POOL RULES"
+            actionLabel="Edit in Pools"
+            onAction={() => safePush('/(tabs)/pools')}
           />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <FilterChip
-              label="Pool rules"
+              label="Apply all pool rules"
               icon="sparkles-outline"
               selected={false}
               onPress={applyPoolSuggestions}
             />
-            {data.presets.map((pr) => (
-              <FilterChip
-                key={pr.id}
-                label={pr.name}
-                selected={false}
-                onPress={() => applyPreset(pr)}
-              />
-            ))}
-          </ScrollView>
+            <Text style={[TYPE.caption, { color: colors.textMuted, flex: 1 }]} numberOfLines={2}>
+              Configured inside each pool&apos;s edit screen
+            </Text>
+          </View>
         </View>
 
         {/* Per-pool Allocation Controls */}
@@ -370,12 +342,23 @@ export default function AllocateScreen() {
             {activePools.map((pool, idx) => {
               const entry = lines[pool.id] ?? { mode: 'fixed', raw: '' };
               const computed = computedMap.get(pool.id);
-              const ruleHint =
-                pool.suggestedAllocationMode === 'percentage' && pool.suggestedAllocationValue > 0
-                  ? `Rule: ${formatBasisPoints(pool.suggestedAllocationValue)}`
-                  : pool.suggestedAllocationMode === 'fixed' && pool.suggestedAllocationValue > 0
-                    ? `Rule: ${formatPaise(pool.suggestedAllocationValue)}`
-                    : null;
+              const currentPoolBal = getPoolBalancePaise(snapshot, pool.id);
+              const toTargetPaise =
+                pool.targetBalancePaise !== null
+                  ? Math.max(0, pool.targetBalancePaise - currentPoolBal)
+                  : 0;
+              const isBillsPool = billsRec.billsPoolId === pool.id;
+              const billsTopUpPaise = isBillsPool ? billsRec.recommendedTopUpPaise : 0;
+
+              const hasFixedRule =
+                pool.suggestedAllocationMode === 'fixed' && pool.suggestedAllocationValue > 0;
+              const hasPctRule =
+                pool.suggestedAllocationMode === 'percentage' && pool.suggestedAllocationValue > 0;
+
+              const subtitleParts = [`Now ${formatPaise(currentPoolBal)}`];
+              if (pool.targetBalancePaise !== null) {
+                subtitleParts.push(`Target ${formatPaise(pool.targetBalancePaise)}`);
+              }
 
               return (
                 <React.Fragment key={pool.id}>
@@ -387,9 +370,9 @@ export default function AllocateScreen() {
                         <Text style={[TYPE.headline, { color: colors.textPrimary, fontSize: 15 }]}>
                           {pool.name}
                         </Text>
-                        {ruleHint ? (
-                          <Text style={[TYPE.caption, { color: colors.textMuted }]}>{ruleHint}</Text>
-                        ) : null}
+                        <Text style={[TYPE.caption, TYPE.tabular, { color: colors.textMuted }]}>
+                          {subtitleParts.join(' · ')}
+                        </Text>
                       </View>
                       <Text
                         style={[
@@ -447,18 +430,102 @@ export default function AllocateScreen() {
                         Rounded down to whole paisa; remainder stays unallocated.
                       </Text>
                     ) : null}
-                    {preview.remainingFromBasePaise > 0 ? (
-                      <Pressable
-                        onPress={() => fillRemainderInto(pool.id)}
-                        style={[styles.fillPill, { backgroundColor: colors.surfaceTonal }]}
-                        hitSlop={6}
-                      >
-                        <Ionicons name="add-circle-outline" size={13} color={colors.accent} />
-                        <Text style={[TYPE.caption, TYPE.tabular, { color: colors.accent, fontFamily: FONT.semibold }]}>
-                          Fill remaining ({formatPaise(preview.remainingFromBasePaise)})
-                        </Text>
-                      </Pressable>
-                    ) : null}
+
+                    {/* Contextual smart quick-fill pills */}
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 6, paddingTop: 2 }}
+                    >
+                      {billsTopUpPaise > 0 ? (
+                        <Pressable
+                          onPress={() => {
+                            setPoolLine(pool.id, {
+                              mode: 'fixed',
+                              raw: paiseToInputString(billsTopUpPaise),
+                            });
+                            void Haptics.selectionAsync();
+                          }}
+                          style={[styles.fillPill, { backgroundColor: colors.warningSoft }]}
+                          hitSlop={6}
+                        >
+                          <Ionicons name="receipt-outline" size={13} color={colors.warning} />
+                          <Text style={[TYPE.caption, TYPE.tabular, { color: colors.warning, fontFamily: FONT.semibold }]}>
+                            Bills due ({formatPaise(billsTopUpPaise)})
+                          </Text>
+                        </Pressable>
+                      ) : null}
+
+                      {hasFixedRule ? (
+                        <Pressable
+                          onPress={() => {
+                            setPoolLine(pool.id, {
+                              mode: 'fixed',
+                              raw: paiseToInputString(pool.suggestedAllocationValue),
+                            });
+                            void Haptics.selectionAsync();
+                          }}
+                          style={[styles.fillPill, { backgroundColor: colors.accentSoft }]}
+                          hitSlop={6}
+                        >
+                          <Ionicons name="bookmark-outline" size={13} color={colors.accent} />
+                          <Text style={[TYPE.caption, TYPE.tabular, { color: colors.accent, fontFamily: FONT.semibold }]}>
+                            Fixed ({formatPaise(pool.suggestedAllocationValue)})
+                          </Text>
+                        </Pressable>
+                      ) : null}
+
+                      {hasPctRule ? (
+                        <Pressable
+                          onPress={() => {
+                            setPoolLine(pool.id, {
+                              mode: 'percentage',
+                              raw: basisPointsToInputString(pool.suggestedAllocationValue),
+                            });
+                            void Haptics.selectionAsync();
+                          }}
+                          style={[styles.fillPill, { backgroundColor: colors.accentSoft }]}
+                          hitSlop={6}
+                        >
+                          <Ionicons name="sparkles-outline" size={13} color={colors.accent} />
+                          <Text style={[TYPE.caption, TYPE.tabular, { color: colors.accent, fontFamily: FONT.semibold }]}>
+                            Rule ({formatBasisPoints(pool.suggestedAllocationValue)})
+                          </Text>
+                        </Pressable>
+                      ) : null}
+
+                      {toTargetPaise > 0 ? (
+                        <Pressable
+                          onPress={() => {
+                            setPoolLine(pool.id, {
+                              mode: 'fixed',
+                              raw: paiseToInputString(toTargetPaise),
+                            });
+                            void Haptics.selectionAsync();
+                          }}
+                          style={[styles.fillPill, { backgroundColor: colors.accentSoft }]}
+                          hitSlop={6}
+                        >
+                          <Ionicons name="locate-outline" size={13} color={colors.accent} />
+                          <Text style={[TYPE.caption, TYPE.tabular, { color: colors.accent, fontFamily: FONT.semibold }]}>
+                            To target ({formatPaise(toTargetPaise)})
+                          </Text>
+                        </Pressable>
+                      ) : null}
+
+                      {preview.remainingFromBasePaise > 0 ? (
+                        <Pressable
+                          onPress={() => fillRemainderInto(pool.id)}
+                          style={[styles.fillPill, { backgroundColor: colors.surfaceTonal }]}
+                          hitSlop={6}
+                        >
+                          <Ionicons name="add-circle-outline" size={13} color={colors.textSecondary} />
+                          <Text style={[TYPE.caption, TYPE.tabular, { color: colors.textSecondary, fontFamily: FONT.semibold }]}>
+                            Fill left ({formatPaise(preview.remainingFromBasePaise)})
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </ScrollView>
                   </View>
                 </React.Fragment>
               );

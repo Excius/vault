@@ -77,7 +77,10 @@ export default function BillEditScreen() {
         defaultPoolId,
         expectedAmountPaise: amountPaise,
         recurrence,
-        dueDay: parseISODate(startDate).day,
+        dueDay:
+          recurrence === 'monthly' || recurrence === 'quarterly' || recurrence === 'yearly'
+            ? parseISODate(startDate).day
+            : null,
         startDate,
         endDate: null,
         payee: payee.trim() || null,

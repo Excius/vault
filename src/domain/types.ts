@@ -270,6 +270,30 @@ export interface BackupMetadata {
   destination: string;
 }
 
+export type DebtDirection = 'owed_to_me' | 'i_owe';
+
+export interface Debt {
+  id: string;
+  personName: string;
+  direction: DebtDirection;
+  totalAmountPaise: Paise;
+  paidAmountPaise: Paise;
+  dueDate: ISODate | null;
+  note: string | null;
+  isSettled: boolean;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+export interface DebtPayment {
+  id: string;
+  debtId: string;
+  amountPaise: Paise;
+  paidDate: ISODate;
+  note: string | null;
+  createdAt: ISODateTime;
+}
+
 export interface VaultStateData {
   pools: Pool[];
   categories: Category[];
@@ -280,6 +304,8 @@ export interface VaultStateData {
   billDefinitions: BillDefinition[];
   billInstances: BillInstance[];
   monthReviews: MonthReview[];
+  debts: Debt[];
+  debtPayments: DebtPayment[];
   settings: Record<string, string>;
   backups: BackupMetadata[];
 }

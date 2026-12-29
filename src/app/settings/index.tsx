@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { safePush } from '../../utils/nav';
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -48,24 +48,27 @@ export default function SettingsScreen() {
           <SectionLabel title="MONEY MANAGEMENT" />
           <SurfaceGroup>
             <NavRow
-              icon="sparkles-outline"
-              label="Allocation presets"
-              subtitle={`${data.presets.length} saved template${data.presets.length === 1 ? '' : 's'}`}
-              onPress={() => router.push('/settings/presets')}
+              icon="people-outline"
+              label="Debts & IOUs"
+              subtitle={(() => {
+                const open = data.debts.filter((d) => !d.isSettled).length;
+                return open > 0 ? `${open} open record${open === 1 ? '' : 's'}` : 'Money to take & give';
+              })()}
+              onPress={() => safePush('/settings/debts')}
             />
             <Divider inset={56} />
             <NavRow
               icon="pricetags-outline"
               label="Categories"
               subtitle={`${data.categories.length} categories`}
-              onPress={() => router.push('/settings/categories')}
+              onPress={() => safePush('/settings/categories')}
             />
             <Divider inset={56} />
             <NavRow
               icon="refresh-outline"
               label="Month-End Review"
               subtitle="Review closing pool balances & rollover"
-              onPress={() => router.push('/flow/month-review')}
+              onPress={() => safePush('/flow/month-review')}
             />
           </SurfaceGroup>
         </View>
@@ -77,7 +80,7 @@ export default function SettingsScreen() {
               icon="lock-closed-outline"
               label="App lock"
               subtitle={pinEnabled ? 'PIN enabled' : 'Off'}
-              onPress={() => router.push('/settings/security')}
+              onPress={() => safePush('/settings/security')}
             />
             <Divider inset={56} />
             <NavRow
@@ -88,7 +91,7 @@ export default function SettingsScreen() {
                   ? `Last saved ${data.settings[SETTING_KEYS.LAST_BACKUP_AT].slice(0, 10)}`
                   : 'Local offline snapshots'
               }
-              onPress={() => router.push('/settings/backup')}
+              onPress={() => safePush('/settings/backup')}
             />
           </SurfaceGroup>
         </View>

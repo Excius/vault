@@ -93,14 +93,19 @@ export function selectBillsViewModel(state: VaultStateData, today = getTodayDate
 
 export function selectBillsRecommendation(
   state: VaultStateData,
-  windowMode: 'this_month' | 'next_30_days',
+  windowMode: 'this_week' | 'this_month' | 'next_30_days',
   today = getTodayDate()
 ): BillsRecommendation {
   const snapshot = computeLedgerSnapshot(state.pools, state.transactions, state.transfers);
   const billsPoolId = resolveBillsPoolId(state);
   const currentMonth = today.slice(0, 7);
   const windowStart = windowMode === 'this_month' ? monthStartDate(currentMonth) : today;
-  const windowEnd = windowMode === 'this_month' ? monthEndDate(currentMonth) : addDays(today, 30);
+  const windowEnd =
+    windowMode === 'this_week'
+      ? addDays(today, 7)
+      : windowMode === 'this_month'
+        ? monthEndDate(currentMonth)
+        : addDays(today, 30);
 
   return computeBillsRecommendation({
     definitions: state.billDefinitions,
