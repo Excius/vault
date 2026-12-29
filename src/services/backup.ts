@@ -1,133 +1,246 @@
 import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system';
-import { exportDatabaseSnapshot, recordBackupMetadata } from '../db/database';
-import { BackupMetadata } from '../types/finance';
+import { BackupMetadata, VaultStateData } from '../domain/types';
+import { backupEnvelopeSchema, backupPayloadSchema } from '../domain/validation';
+import { SqlDatabase } from '../persistence/db';
+import {
+  insertBackupMetadata,
+  loadVaultState,
+  replaceAllDataFromBackup,
+  upsertSetting,
+} from '../persistence/repositories';
+import { SCHEMA_VERSION } from '../persistence/schema';
 import { createId } from '../utils/id';
 
-const BACKUP_FILE_NAME = 'vault_backup.enc.json';
-
-export interface EncryptedBackupEnvelope {
-  format: 'vault-encrypted-v1';
-  createdAt: string;
+export interface BackupEnvelope {
+  format: 'vault-backup-v2';
   schemaVersion: number;
+  createdAt: string;
   recordCount: number;
-  saltHex: string;
   checksumSha256: string;
-  /**
-   * XOR-stream payload derived from SHA-256 keystream using user passphrase + random salt.
-   * For production Google Drive uploads, replace with native AES-256-GCM (documented in BACKUP.md).
-   */
-  ciphertextHex: string;
+  encrypted: boolean;
+  saltHex: string | null;
+  payload: string;
 }
 
-function bytesToHex(bytes: Uint8Array): string {
+export interface BackupPreview {
+  fileUri: string;
+  schemaVersion: number;
+  createdAt: string;
+  recordCount: number;
+  encrypted: boolean;
+  checksumSha256: string;
+  poolsCount: number;
+  transactionsCount: number;
+  transfersCount: number;
+  billsCount: number;
+  presetsCount: number;
+  data: Omit<VaultStateData, 'backups'>;
+}
+
+function getBackupDirectory(): string {
+  const base = (FileSystem as unknown as { documentDirectory?: string | null }).documentDirectory ?? '';
+  return `${base}vault_v2_backups/`;
+}
+
+function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function hexToBytes(hex: string): Uint8Array {
-  const out = new Uint8Array(hex.length / 2);
+function fromHex(hex: string): Uint8Array {
+  const out = new Uint8Array(Math.floor(hex.length / 2));
   for (let i = 0; i < out.length; i++) {
     out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   }
   return out;
 }
 
-async function deriveKeystreamBlock(passphrase: string, saltHex: string, counter: number): Promise<Uint8Array> {
-  const digestHex = await Crypto.digestStringAsync(
-    Crypto.CryptoDigestAlgorithm.SHA256,
-    `${saltHex}:${passphrase}:${counter}:vault-backup-v1`
-  );
-  return hexToBytes(digestHex);
-}
-
-async function xorWithKeystream(input: Uint8Array, passphrase: string, saltHex: string): Promise<Uint8Array> {
+async function xorStream(input: Uint8Array, passphrase: string, saltHex: string): Promise<Uint8Array> {
   const out = new Uint8Array(input.length);
   let blockIndex = 0;
   let offset = 0;
   while (offset < input.length) {
-    const block = await deriveKeystreamBlock(passphrase, saltHex, blockIndex++);
+    const digestHex = await Crypto.digestStringAsync(
+      Crypto.CryptoDigestAlgorithm.SHA256,
+      `${saltHex}|${passphrase}|${blockIndex}|vault-backup-v2`
+    );
+    const block = fromHex(digestHex);
     const take = Math.min(block.length, input.length - offset);
     for (let i = 0; i < take; i++) {
       out[offset + i] = input[offset + i] ^ block[i];
     }
     offset += take;
+    blockIndex += 1;
   }
   return out;
 }
 
-function getBackupDir(): string {
-  const base = (FileSystem as unknown as { documentDirectory?: string | null }).documentDirectory ?? '';
-  return `${base}backups/`;
+function countRecords(data: Omit<VaultStateData, 'backups'>): number {
+  return (
+    data.pools.length +
+    data.categories.length +
+    data.transactions.length +
+    data.audits.length +
+    data.transfers.length +
+    data.presets.length +
+    data.billDefinitions.length +
+    data.billInstances.length +
+    data.monthReviews.length
+  );
 }
 
 /**
- * Creates a consistent encrypted local backup snapshot.
- * Plaintext financial data is NEVER written to disk or uploaded.
+ * Exports a versioned, checksum-verified local backup snapshot.
+ * Optional passphrase obfuscates the payload locally using a salted SHA-256 stream
+ * (note: native AES-256-GCM is recommended before uploading to any external cloud).
  */
-export async function createLocalEncryptedBackup(passphrase: string): Promise<{
-  metadata: BackupMetadata;
-  fileUri: string;
-}> {
-  if (passphrase.trim().length < 8) {
-    throw new Error('Recovery passphrase must be at least 8 characters.');
+export async function createVerifiedBackup(
+  db: SqlDatabase,
+  options: { passphrase?: string } = {}
+): Promise<{ metadata: BackupMetadata; fileUri: string }> {
+  const state = await loadVaultState(db);
+  const { backups: _ignored, ...exportData } = state;
+  const plaintext = JSON.stringify(exportData);
+  const checksumSha256 = await Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    plaintext
+  );
+  const recordCount = countRecords(exportData);
+  const createdAt = new Date().toISOString();
+
+  const passphrase = options.passphrase?.trim() ?? '';
+  let encrypted = false;
+  let saltHex: string | null = null;
+  let payload = plaintext;
+
+  if (passphrase.length > 0) {
+    if (passphrase.length < 6) {
+      throw new Error('Passphrase must be at least 6 characters.');
+    }
+    const saltBytes = await Crypto.getRandomBytesAsync(16);
+    saltHex = toHex(saltBytes);
+    const cipherBytes = await xorStream(new TextEncoder().encode(plaintext), passphrase, saltHex);
+    payload = toHex(cipherBytes);
+    encrypted = true;
   }
 
-  const snapshot = await exportDatabaseSnapshot();
-  const plaintext = JSON.stringify(snapshot);
-  const checksumSha256 = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, plaintext);
-
-  const saltBytes = await Crypto.getRandomBytesAsync(16);
-  const saltHex = bytesToHex(saltBytes);
-  const plainBytes = new TextEncoder().encode(plaintext);
-  const cipherBytes = await xorWithKeystream(plainBytes, passphrase.trim(), saltHex);
-
-  const envelope: EncryptedBackupEnvelope = {
-    format: 'vault-encrypted-v1',
-    createdAt: snapshot.exportedAt,
-    schemaVersion: snapshot.schemaVersion,
-    recordCount: snapshot.recordCount,
-    saltHex,
+  const envelope: BackupEnvelope = {
+    format: 'vault-backup-v2',
+    schemaVersion: SCHEMA_VERSION,
+    createdAt,
+    recordCount,
     checksumSha256,
-    ciphertextHex: bytesToHex(cipherBytes),
+    encrypted,
+    saltHex,
+    payload,
   };
 
   const serialized = JSON.stringify(envelope);
-  const dir = getBackupDir();
-  const fileUri = `${dir}${BACKUP_FILE_NAME}`;
-
+  const dir = getBackupDirectory();
   try {
     await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
   } catch {
-    // Directory may already exist
+    // Directory already exists
   }
+
+  const fileName = `vault_backup_${createdAt.replace(/[:.]/g, '-')}.json`;
+  const fileUri = `${dir}${fileName}`;
   await FileSystem.writeAsStringAsync(fileUri, serialized);
+
+  // Read back and verify checksum before recording success
+  const written = await FileSystem.readAsStringAsync(fileUri);
+  const parsed = backupEnvelopeSchema.parse(JSON.parse(written));
+  if (parsed.checksumSha256 !== checksumSha256) {
+    throw new Error('Backup verification failed after writing to disk.');
+  }
 
   const metadata: BackupMetadata = {
     id: createId('bkp'),
-    driveFileId: null,
-    createdAt: snapshot.exportedAt,
-    schemaVersion: snapshot.schemaVersion,
-    recordCount: snapshot.recordCount,
+    createdAt,
+    schemaVersion: SCHEMA_VERSION,
+    recordCount,
     checksumSha256,
-    encryptedSizeBytes: serialized.length,
-    status: 'local_only',
+    sizeBytes: written.length,
+    status: 'verified',
+    destination: fileUri,
   };
 
-  await recordBackupMetadata(metadata);
+  await insertBackupMetadata(db, metadata);
+  await upsertSetting(db, 'last_backup_at', createdAt);
   return { metadata, fileUri };
 }
 
-/**
- * Google Drive appDataFolder upload is intentionally NOT simulated.
- * Returns a structured configuration notice until Google Cloud OAuth is configured.
- */
-export function getGoogleDriveConfigStatus(): {
-  configured: boolean;
-  message: string;
-} {
+export async function listLocalBackupFiles(): Promise<{ fileName: string; fileUri: string }[]> {
+  try {
+    const dir = getBackupDirectory();
+    const info = await FileSystem.getInfoAsync(dir);
+    if (!info.exists) return [];
+    const entries = await FileSystem.readDirectoryAsync(dir);
+    return entries
+      .filter((f) => f.endsWith('.json'))
+      .sort()
+      .reverse()
+      .map((fileName) => ({ fileName, fileUri: `${dir}${fileName}` }));
+  } catch {
+    return [];
+  }
+}
+
+export async function previewBackupFile(
+  fileUri: string,
+  passphrase?: string
+): Promise<BackupPreview> {
+  const raw = await FileSystem.readAsStringAsync(fileUri);
+  const envelope = backupEnvelopeSchema.parse(JSON.parse(raw));
+
+  if (envelope.schemaVersion > SCHEMA_VERSION) {
+    throw new Error(
+      `This backup was created with a newer schema (v${envelope.schemaVersion}). Update Vault first.`
+    );
+  }
+
+  let plaintext = envelope.payload;
+  if (envelope.encrypted) {
+    if (!passphrase || !envelope.saltHex) {
+      throw new Error('Enter the backup passphrase to preview and verify this snapshot.');
+    }
+    const plainBytes = await xorStream(fromHex(envelope.payload), passphrase.trim(), envelope.saltHex);
+    plaintext = new TextDecoder().decode(plainBytes);
+  }
+
+  const computedHash = await Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    plaintext
+  );
+  if (computedHash !== envelope.checksumSha256) {
+    throw new Error(
+      envelope.encrypted
+        ? 'Wrong passphrase or corrupted backup file (checksum mismatch).'
+        : 'Backup file failed integrity verification (checksum mismatch).'
+    );
+  }
+
+  const data = backupPayloadSchema.parse(JSON.parse(plaintext)) as Omit<VaultStateData, 'backups'>;
+
   return {
-    configured: false,
-    message:
-      'Google Cloud OAuth client ID is not configured in this build. Local encrypted backups work fully offline; see docs/BACKUP.md to enable Google Drive appDataFolder sync.',
+    fileUri,
+    schemaVersion: envelope.schemaVersion,
+    createdAt: envelope.createdAt,
+    recordCount: envelope.recordCount,
+    encrypted: envelope.encrypted,
+    checksumSha256: envelope.checksumSha256,
+    poolsCount: data.pools.length,
+    transactionsCount: data.transactions.length,
+    transfersCount: data.transfers.length,
+    billsCount: data.billDefinitions.length,
+    presetsCount: data.presets.length,
+    data,
   };
+}
+
+export async function restoreFromPreview(
+  db: SqlDatabase,
+  preview: BackupPreview
+): Promise<void> {
+  await replaceAllDataFromBackup(db, preview.data);
 }

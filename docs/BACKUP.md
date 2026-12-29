@@ -1,26 +1,15 @@
 # Backup & Recovery Guide
 
-Vault enforces **explicit user-initiated backups**. There are **no automatic background uploads** and **no plaintext backups**.
+Vault enforces **explicit, user-initiated, local offline backups** (`src/services/backup.ts`). No background uploads or cloud sync are performed.
 
-## What Works Today
+## Capabilities
 
-- **Local Encrypted Snapshots** (`src/services/backup.ts`): Exports all SQLite tables as a versioned JSON snapshot, computes a SHA-256 integrity checksum, encrypts the payload using a random per-backup salt and user-supplied recovery passphrase (min 8 characters), and stores the envelope in app-private storage.
-- **48-Hour Reminder Notification** (`src/services/notifications.ts`): Schedules a repeating ~48-hour local notification reminding you to open the Backup screen and tap **Back up now**. Respects the "Hide Sensitive Notifications" toggle.
-- **Honest Status Reporting**: Google Drive sync is explicitly marked **Not Configured** until you provide your own Google Cloud OAuth credentials. No fake/simulated upload is performed.
+- **Versioned Snapshots:** Exports all domain tables as a `vault-backup-v2` envelope with `schemaVersion`, `recordCount`, and `SHA-256` integrity checksum.
+- **Read-Back Verification:** Reads the saved file back from app-private storage and verifies its checksum before recording success.
+- **Optional Passphrase Protection:** Supports a user-supplied passphrase (min 6 characters) using a salted SHA-256 XOR stream. *(Note: native AES-256-GCM encryption is recommended before uploading backups to any external cloud service.)*
+- **Preview & Atomic Restore:** Verifies schema compatibility and checksum before displaying a preview (date, record counts, overwrite warning). Restore runs inside a single exclusive SQLite transaction so failures roll back completely.
 
-## Enabling Google Drive `appDataFolder` Sync
+## Limitations
 
-1. Create a project in [Google Cloud Console](https://console.cloud.google.com/).
-2. Enable the **Google Drive API**.
-3. Configure the **OAuth Consent Screen** with the restricted app-specific scope:
-   - `https://www.googleapis.com/auth/drive.appdata`
-4. Create an **Android OAuth 2.0 Client ID** matching:
-   - Package name: `com.vault.app`
-   - SHA-1 fingerprint of your debug/release signing keystore.
-5. Add the OAuth client configuration in a dedicated build config and integrate the Google Drive REST upload/download endpoints targeting `spaces=appDataFolder`.
-6. Upgrade the local encryption layer to native **AES-256-GCM** (with PBKDF2/Argon2 key derivation) before uploading snapshots to cloud storage.
-
-## Recovery Key Best Practices
-
-- Store your backup recovery passphrase **outside** your phone (e.g., password manager or offline paper copy).
-- Losing the recovery passphrase means encrypted snapshots cannot be decrypted.
+- Google Drive backup is **not configured** in this build and is never simulated.
+- Backups stored in app-private storage may be deleted if the app is uninstalled without copying them out.

@@ -1,8 +1,17 @@
-let counter = 0;
-
+/**
+ * Generates collision-resistant string IDs without relying on browser/Node globals.
+ */
 export function createId(prefix: string): string {
-  counter = (counter + 1) % 100000;
-  const ts = Date.now().toString(36);
-  const rand = Math.random().toString(36).slice(2, 8);
-  return `${prefix}_${ts}_${rand}_${counter.toString(36)}`;
+  const timestamp = Date.now().toString(36);
+  const randA = Math.floor(Math.random() * 0xffffffff)
+    .toString(36)
+    .padStart(6, '0');
+  const randB = Math.floor(Math.random() * 0xffffffff)
+    .toString(36)
+    .padStart(6, '0');
+  return `${prefix}_${timestamp}_${randA}${randB}`;
+}
+
+export function createIdempotencyKey(action: string): string {
+  return createId(`idem_${action}`);
 }

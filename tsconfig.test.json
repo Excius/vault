@@ -12,8 +12,12 @@
     "types": ["node"]
   },
   "include": [
-    "src/types/**/*.ts",
-    "src/engine/**/*.ts",
+    "src/utils/**/*.ts",
+    "src/domain/**/*.ts",
+    "src/persistence/db.ts",
+    "src/persistence/schema.ts",
+    "src/persistence/repositories.ts",
+    "src/application/**/*.ts",
     "tests/**/*.ts"
   ]
 }
