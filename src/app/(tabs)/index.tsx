@@ -1,653 +1,656 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { safePush } from '../../utils/nav';
+import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { QuickAddModal } from '../../components/transactions/QuickAddModal';
-import { Badge, Card, SectionHeader } from '../../components/ui/Primitives';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { selectHomeViewModel } from '../../application/selectors';
+import { ActivityRow } from '../../design/components/ActivityRow';
+import { AllocationBar } from '../../design/components/AllocationBar';
+import { HeroAreaWave, HeroBackdrop } from '../../design/components/HeroBackdrop';
 import {
-  calculateAccountBalances,
-  calculateMandatoryExpenses,
-  calculateMonthlyCashflow,
-  calculateNetWorth,
-  calculatePlannedMonthlyIncome,
-} from '../../engine/calculations';
-import { formatMonthLabel, formatShortDate, isMonthInRange, shiftMonth } from '../../engine/date';
-import { generateFinancialInsights } from '../../engine/intelligence';
-import { formatPaise } from '../../engine/money';
-import { calculatePoolBalances, summarizePoolTotals } from '../../engine/pools';
-import { useTheme } from '../../hooks/useTheme';
-import { useFinanceStore } from '../../store/useFinanceStore';
-import { FONT_SIZE, RADIUS, SPACING } from '../../theme/tokens';
-import { QuickAddPreset } from '../../types/finance';
+  Divider,
+  EmptyState,
+  PoolBadge,
+  ProgressBar,
+  StatusPill,
+  SurfaceGroup,
+} from '../../design/components/Primitives';
+import { SplitAmount } from '../../design/components/SplitAmount';
+import { VaultLogo } from '../../design/components/VaultLogo';
+import { useTheme } from '../../design/theme';
+import { FONT, hexWithAlpha, RADIUS, SHADOW, SPACE, TYPE } from '../../design/tokens';
+import { SETTING_KEYS } from '../../domain/constants';
+import { formatMonthLabel, formatShortDate, getCurrentMonthKey } from '../../domain/dates';
+import { computeMonthlyComparisonSeries } from '../../domain/insights';
+import { formatPaise } from '../../domain/money';
+import { useVaultStore } from '../../state/useVaultStore';
 
-export default function OverviewScreen() {
+export default function HomeScreen() {
   const { colors } = useTheme();
-  const [viewMode, setViewMode] = useState<'global' | 'monthly'>('global');
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [selectedPreset, setSelectedPreset] = useState<QuickAddPreset | null>(null);
-  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const insets = useSafeAreaInsets();
+  const data = useVaultStore((s) => s.data);
+  const setSetting = useVaultStore((s) => s.setSetting);
+  const lockNow = useVaultStore((s) => s.lockNow);
+  const pinEnabled = data.settings[SETTING_KEYS.PIN_LOCK_ENABLED] === 'true';
+  const hidden = data.settings[SETTING_KEYS.PRIVACY_HIDDEN] === 'true';
+  const currentMonth = getCurrentMonthKey();
 
-  useFocusEffect(
-    useCallback(() => {
-      scrollRef.current?.scrollTo({ y: 0, animated: false });
-    }, [])
-  );
+  const money = (paise: number, opts?: Parameters<typeof formatPaise>[1]) =>
+    hidden ? '₹•••••' : formatPaise(paise, opts);
 
-  const selectedMonth = useFinanceStore((s) => s.selectedMonth);
-  const setSelectedMonth = useFinanceStore((s) => s.setSelectedMonth);
-  const accounts = useFinanceStore((s) => s.accounts);
-  const transactions = useFinanceStore((s) => s.transactions);
-  const categories = useFinanceStore((s) => s.categories);
-  const assets = useFinanceStore((s) => s.assets);
-  const debts = useFinanceStore((s) => s.debts);
-  const goals = useFinanceStore((s) => s.goals);
-  const pools = useFinanceStore((s) => s.pools);
-  const poolMovements = useFinanceStore((s) => s.poolMovements);
-  const recoveryPlans = useFinanceStore((s) => s.recoveryPlans);
-  const incomeSources = useFinanceStore((s) => s.incomeSources);
-  const recurringExpenses = useFinanceStore((s) => s.recurringExpenses);
+  const vm = useMemo(() => selectHomeViewModel(data, undefined, currentMonth), [data, currentMonth]);
+  const poolMap = useMemo(() => new Map(data.pools.map((p) => [p.id, p])), [data.pools]);
+  const categoryMap = useMemo(() => new Map(data.categories.map((c) => [c.id, c])), [data.categories]);
 
-  const data = useMemo(() => {
-    const accountSummaries = calculateAccountBalances(accounts, transactions);
-    const netWorth = calculateNetWorth(accountSummaries, { assets, debts });
-    const cashflow = calculateMonthlyCashflow(transactions, selectedMonth);
-    const plannedIncome = calculatePlannedMonthlyIncome(incomeSources, selectedMonth);
-    const mandatory = calculateMandatoryExpenses(recurringExpenses);
-    const poolViews = calculatePoolBalances(pools, poolMovements);
-    const poolTotals = summarizePoolTotals(poolViews);
-    const activePoolViews = poolViews.filter((v) => v.pool.isActive);
-    const totalGoalsSavedPaise = goals.reduce((s, g) => s + Math.max(0, g.currentAmountPaise), 0);
-
-    const incomeBasis = cashflow.actualIncomePaise > 0 ? cashflow.actualIncomePaise : plannedIncome;
-    const savingsRate =
-      incomeBasis > 0 ? Math.round((Math.max(0, incomeBasis - cashflow.netExpensePaise) / incomeBasis) * 100) : 0;
-
-    const insights = generateFinancialInsights({
-      liquidAssetsPaise: netWorth.liquidAssetsPaise,
-      monthlyIncomePaise: incomeBasis,
-      monthlyExpensePaise: cashflow.netExpensePaise,
-      monthlyMandatoryPaise: mandatory,
-      monthlyInvestedPaise: cashflow.investmentPaise,
-      poolViews,
-      debts,
-      recurringExpenses,
-      recoveryPlans,
-      transactions,
-      selectedMonth,
+  // Cumulative 6-month cash trend wave inside hero (always subtle & smooth)
+  const waveValues = useMemo(() => {
+    const series = computeMonthlyComparisonSeries(data.transactions, data.transfers, currentMonth, 6);
+    let running = Math.max(0, vm.snapshot.totalBalancePaise - series.reduce((s, d) => s + d.incomePaise - d.expensePaise, 0));
+    return series.map((pt) => {
+      running = Math.max(0, running + pt.incomePaise - pt.expensePaise);
+      return running;
     });
+  }, [data.transactions, data.transfers, currentMonth, vm.snapshot.totalBalancePaise]);
 
-    const isFreshSetup =
-      netWorth.totalAssetsPaise === 0 &&
-      netWorth.totalLiabilitiesPaise === 0 &&
-      transactions.length === 0;
-
-    return {
-      netWorth,
-      cashflow,
-      plannedIncome,
-      incomeBasis,
-      mandatory,
-      poolTotals,
-      activePoolViews,
-      totalGoalsSavedPaise,
-      savingsRate,
-      insights,
-      isFreshSetup,
-      unassignedPaise: netWorth.liquidAssetsPaise - poolTotals.totalAllocatedPaise - totalGoalsSavedPaise,
-    };
-  }, [
-    accounts,
-    transactions,
-    assets,
-    debts,
-    goals,
-    pools,
-    poolMovements,
-    recoveryPlans,
-    incomeSources,
-    recurringExpenses,
-    selectedMonth,
-  ]);
-
-  const pendingItems = useMemo(() => {
-    const logged = new Set(
-      transactions
-        .filter((tx) => tx.occurredAt.startsWith(selectedMonth))
-        .map((tx) => `${tx.type}:${tx.description.trim().toLowerCase()}`)
-    );
-    const items: {
-      id: string;
-      label: string;
-      amountPaise: number;
-      type: 'income' | 'expense';
-      categoryId: string;
-      accountId: string | null;
-      subtitle: string;
-    }[] = [];
-
-    for (const src of incomeSources) {
-      if (!src.isActive || !isMonthInRange(selectedMonth, src.effectiveFromMonth, src.effectiveToMonth)) continue;
-      if (logged.has(`income:${src.name.trim().toLowerCase()}`)) continue;
-      items.push({
-        id: `due_inc_${src.id}`,
-        label: src.name,
-        amountPaise: src.expectedTakeHomePaise,
-        type: 'income',
-        categoryId: src.kind === 'stipend' ? 'cat_stipend' : src.kind === 'bonus' ? 'cat_bonus' : 'cat_salary',
-        accountId: src.accountId,
-        subtitle: `Expected · Day ${src.creditDayOfMonth}`,
-      });
+  const monthSpendByPool = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const tx of data.transactions) {
+      if (tx.isDeleted || tx.type !== 'expense' || !tx.occurredDate.startsWith(currentMonth) || !tx.poolId) continue;
+      m.set(tx.poolId, (m.get(tx.poolId) ?? 0) + tx.amountPaise);
     }
-    for (const rec of recurringExpenses) {
-      if (!rec.isActive || rec.frequency === 'one_time') continue;
-      if (logged.has(`expense:${rec.name.trim().toLowerCase()}`)) continue;
-      items.push({
-        id: `due_rec_${rec.id}`,
-        label: rec.name,
-        amountPaise: rec.amountPaise,
-        type: 'expense',
-        categoryId: rec.categoryId,
-        accountId: rec.accountId,
-        subtitle: `${rec.frequency} · Day ${rec.dueDayOfMonth}`,
-      });
-    }
-    return items.slice(0, 5);
-  }, [transactions, incomeSources, recurringExpenses, selectedMonth]);
+    return m;
+  }, [data.transactions, currentMonth]);
 
-  const recentTx = transactions.slice(0, 4);
+  const debtSummary = useMemo(() => {
+    let toTake = 0;
+    let toGive = 0;
+    let openCount = 0;
+    for (const d of data.debts) {
+      if (d.isSettled) continue;
+      openCount += 1;
+      const rem = Math.max(0, d.totalAmountPaise - d.paidAmountPaise);
+      if (d.direction === 'owed_to_me') toTake += rem;
+      else toGive += rem;
+    }
+    return { toTake, toGive, openCount };
+  }, [data.debts]);
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Calm Segmented Switch */}
-        <View style={[styles.segment, { backgroundColor: colors.surfaceSubtle }]}>
-          {(
-            [
-              { key: 'global', label: 'Global' },
-              { key: 'monthly', label: 'Monthly' },
-            ] as const
-          ).map((t) => {
-            const active = viewMode === t.key;
-            return (
-              <Pressable
-                key={t.key}
-                onPress={() => setViewMode(t.key)}
-                style={[
-                  styles.segBtn,
-                  active && { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 },
-                ]}
-              >
-                <Text
-                  style={{
-                    fontSize: FONT_SIZE.sm,
-                    fontWeight: '700',
-                    color: active ? colors.textPrimary : colors.textMuted,
-                  }}
-                >
-                  {t.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* Onboarding prompt when truly empty */}
-        {data.isFreshSetup ? (
-          <Card style={{ marginBottom: SPACING.md, backgroundColor: colors.accentSoft, borderColor: colors.accent + '40' }}>
-            <Text style={[styles.cardTitle, { color: colors.accent }]}>Set up Vault in 2 minutes</Text>
-            <Text style={[styles.body, { color: colors.textSecondary, marginTop: 4 }]}>
-              Enter the money you already have, configure your income, and let Vault organise everything into pools.
-            </Text>
-            <View style={styles.setupRow}>
-              <Pressable
-                onPress={() => router.push('/money')}
-                style={[styles.setupChip, { backgroundColor: colors.surface }]}
-              >
-                <Ionicons name="wallet-outline" size={16} color={colors.accent} />
-                <Text style={[styles.setupChipText, { color: colors.textPrimary }]}>1. Enter Balances</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => router.push('/income')}
-                style={[styles.setupChip, { backgroundColor: colors.surface }]}
-              >
-                <Ionicons name="trending-up-outline" size={16} color={colors.accent} />
-                <Text style={[styles.setupChipText, { color: colors.textPrimary }]}>2. Add Income</Text>
-              </Pressable>
-            </View>
-          </Card>
-        ) : null}
-
-        {viewMode === 'global' ? (
-          <>
-            {/* Hero Net Worth Position */}
-            <View style={styles.heroBlock}>
-              <Text style={[styles.heroLabel, { color: colors.textMuted }]}>NET WORTH</Text>
-              <Text style={[styles.heroAmount, { color: colors.textPrimary }]}>
-                {formatPaise(data.netWorth.netWorthPaise)}
-              </Text>
-              <View style={styles.heroSubRow}>
-                <Text style={[styles.heroSub, { color: colors.income }]}>
-                  Assets {formatPaise(data.netWorth.totalAssetsPaise)}
-                </Text>
-                <Text style={[styles.heroDot, { color: colors.textMuted }]}>·</Text>
-                <Text style={[styles.heroSub, { color: data.netWorth.totalLiabilitiesPaise > 0 ? colors.expense : colors.textMuted }]}>
-                  Liabilities {formatPaise(data.netWorth.totalLiabilitiesPaise)}
-                </Text>
-              </View>
-            </View>
-
-            {/* Key Actual Position Metrics */}
-            <View style={styles.grid}>
-              <Card style={styles.tile} onPress={() => router.push('/money')}>
-                <Text style={[styles.tileLabel, { color: colors.textMuted }]}>Liquid Cash</Text>
-                <Text style={[styles.tileVal, { color: colors.textPrimary }]}>
-                  {formatPaise(data.netWorth.liquidAssetsPaise)}
-                </Text>
-                <Text style={[styles.tileSub, { color: colors.textMuted }]}>
-                  {data.unassignedPaise > 0
-                    ? `${formatPaise(data.unassignedPaise)} unassigned`
-                    : 'All assigned'}
-                </Text>
-              </Card>
-              <Card style={styles.tile} onPress={() => router.push('/assets')}>
-                <Text style={[styles.tileLabel, { color: colors.textMuted }]}>Investments</Text>
-                <Text style={[styles.tileVal, { color: colors.investment }]}>
-                  {formatPaise(data.netWorth.investmentAssetsPaise)}
-                </Text>
-                <Text style={[styles.tileSub, { color: colors.textMuted }]}>Actual assets</Text>
-              </Card>
-            </View>
-
-            {/* Pool Allocation Summary (Layer B) — sums EXACTLY to Liquid Cash */}
-            <SectionHeader title="Your Money Pools" actionLabel="Manage" onAction={() => router.push('/money')} />
-            <Card style={{ padding: 0, overflow: 'hidden' }}>
-              {data.activePoolViews.map(({ pool, balancePaise }, idx) => (
-                <View
-                  key={pool.id}
-                  style={[styles.listRow, idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border }]}
-                >
-                  <View style={styles.rowLeft}>
-                    <Ionicons
-                      name={pool.icon as keyof typeof Ionicons.glyphMap}
-                      size={18}
-                      color={pool.color}
-                    />
-                    <Text style={[styles.rowLabel, { color: colors.textPrimary }]}>{pool.name}</Text>
-                  </View>
-                  <Text
-                    style={[
-                      styles.rowVal,
-                      { color: balancePaise < 0 ? colors.expense : colors.textPrimary },
-                    ]}
-                  >
-                    {formatPaise(balancePaise)}
-                  </Text>
-                </View>
-              ))}
-              {data.totalGoalsSavedPaise > 0 ? (
-                <Pressable onPress={() => router.push('/goals')} style={[styles.listRow, { borderTopWidth: 1, borderTopColor: colors.border }]}>
-                  <View style={styles.rowLeft}>
-                    <Ionicons name="flag" size={18} color={colors.accent} />
-                    <Text style={[styles.rowLabel, { color: colors.textPrimary }]}>Goals Saved</Text>
-                  </View>
-                  <Text style={[styles.rowVal, { color: colors.accent }]}>
-                    {formatPaise(data.totalGoalsSavedPaise)}
-                  </Text>
-                </Pressable>
-              ) : null}
-              <View style={[styles.listRow, { borderTopWidth: 1, borderTopColor: colors.border }]}>
-                <View style={styles.rowLeft}>
-                  <Ionicons name="help-circle-outline" size={18} color={colors.textMuted} />
-                  <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Unassigned</Text>
-                </View>
-                <Text
-                  style={[
-                    styles.rowVal,
-                    { color: data.unassignedPaise < 0 ? colors.expense : colors.textSecondary },
-                  ]}
-                >
-                  {formatPaise(data.unassignedPaise)}
-                </Text>
-              </View>
-              <View
-                style={[
-                  styles.listRow,
-                  {
-                    borderTopWidth: 1,
-                    borderTopColor: colors.borderStrong,
-                    backgroundColor: colors.surfaceSubtle,
-                  },
-                ]}
-              >
-                <Text style={[styles.rowLabel, { color: colors.textPrimary, fontWeight: '700' }]}>
-                  Total Liquid Cash
-                </Text>
-                <Text style={[styles.rowVal, { color: colors.accent, fontWeight: '800' }]}>
-                  {formatPaise(data.poolTotals.totalAllocatedPaise + data.totalGoalsSavedPaise + data.unassignedPaise)}
-                </Text>
-              </View>
-            </Card>
-
-            {/* Liabilities & Receivables Breakdown */}
-            {data.netWorth.cardLiabilitiesPaise > 0 ||
-            data.netWorth.debtLiabilitiesPaise > 0 ||
-            data.netWorth.receivablesPaise > 0 ? (
-              <>
-                <SectionHeader title="Liabilities & Receivables" />
-                <Card style={{ padding: 0, overflow: 'hidden' }}>
-                  {data.netWorth.cardLiabilitiesPaise > 0 ? (
-                    <Pressable onPress={() => router.push('/money')} style={styles.listRow}>
-                      <View style={styles.rowLeft}>
-                        <Ionicons name="card-outline" size={18} color={colors.expense} />
-                        <Text style={[styles.rowLabel, { color: colors.textPrimary }]}>
-                          Credit Cards Due
-                        </Text>
-                      </View>
-                      <Text style={[styles.rowVal, { color: colors.expense }]}>
-                        {formatPaise(data.netWorth.cardLiabilitiesPaise)}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                  {data.netWorth.debtLiabilitiesPaise > 0 ? (
-                    <Pressable
-                      onPress={() => router.push('/debts')}
-                      style={[
-                        styles.listRow,
-                        data.netWorth.cardLiabilitiesPaise > 0 && {
-                          borderTopWidth: 1,
-                          borderTopColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <View style={styles.rowLeft}>
-                        <Ionicons name="people-outline" size={18} color={colors.expense} />
-                        <Text style={[styles.rowLabel, { color: colors.textPrimary }]}>
-                          Debts I Owe
-                        </Text>
-                      </View>
-                      <Text style={[styles.rowVal, { color: colors.expense }]}>
-                        {formatPaise(data.netWorth.debtLiabilitiesPaise)}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                  {data.netWorth.totalLiabilitiesPaise > 0 ? (
-                    <View
-                      style={[
-                        styles.listRow,
-                        {
-                          borderTopWidth: 1,
-                          borderTopColor: colors.borderStrong,
-                          backgroundColor: colors.surfaceSubtle,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.rowLabel, { color: colors.textPrimary, fontWeight: '700' }]}>
-                        Total Liabilities
-                      </Text>
-                      <Text style={[styles.rowVal, { color: colors.expense, fontWeight: '800' }]}>
-                        {formatPaise(data.netWorth.totalLiabilitiesPaise)}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {data.netWorth.receivablesPaise > 0 ? (
-                    <Pressable
-                      onPress={() => router.push('/debts')}
-                      style={[
-                        styles.listRow,
-                        data.netWorth.totalLiabilitiesPaise > 0 && {
-                          borderTopWidth: 1,
-                          borderTopColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <View style={styles.rowLeft}>
-                        <Ionicons name="arrow-down-circle-outline" size={18} color={colors.income} />
-                        <Text style={[styles.rowLabel, { color: colors.textPrimary }]}>
-                          Owed to Me (Asset)
-                        </Text>
-                      </View>
-                      <Text style={[styles.rowVal, { color: colors.income }]}>
-                        +{formatPaise(data.netWorth.receivablesPaise)}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </Card>
-              </>
-            ) : null}
-          </>
-        ) : (
-          <>
-            {/* Month Switcher */}
-            <View style={styles.monthRow}>
-              <Pressable
-                onPress={() => setSelectedMonth(shiftMonth(selectedMonth, -1))}
-                style={[styles.monthBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
-              >
-                <Ionicons name="chevron-back" size={18} color={colors.textPrimary} />
-              </Pressable>
-              <Text style={[styles.monthText, { color: colors.textPrimary }]}>
-                {formatMonthLabel(selectedMonth)}
-              </Text>
-              <Pressable
-                onPress={() => setSelectedMonth(shiftMonth(selectedMonth, 1))}
-                style={[styles.monthBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
-              >
-                <Ionicons name="chevron-forward" size={18} color={colors.textPrimary} />
-              </Pressable>
-            </View>
-
-            <View style={styles.grid}>
-              <Card style={styles.tile}>
-                <Text style={[styles.tileLabel, { color: colors.textMuted }]}>Income</Text>
-                <Text style={[styles.tileVal, { color: colors.income }]}>
-                  {formatPaise(data.cashflow.actualIncomePaise)}
-                </Text>
-                <Text style={[styles.tileSub, { color: colors.textMuted }]}>
-                  Planned: {formatPaise(data.plannedIncome, { compact: true })}
-                </Text>
-              </Card>
-              <Card style={styles.tile}>
-                <Text style={[styles.tileLabel, { color: colors.textMuted }]}>Spent (Net)</Text>
-                <Text style={[styles.tileVal, { color: colors.expense }]}>
-                  {formatPaise(data.cashflow.netExpensePaise)}
-                </Text>
-                <Text style={[styles.tileSub, { color: colors.textMuted }]}>
-                  Savings rate {data.savingsRate}%
-                </Text>
-              </Card>
-            </View>
-
-            <View style={styles.grid}>
-              <Card style={styles.tile}>
-                <Text style={[styles.tileLabel, { color: colors.textMuted }]}>Bills Reserved</Text>
-                <Text style={[styles.tileVal, { color: colors.textPrimary }]}>
-                  {formatPaise(data.mandatory)}
-                </Text>
-                <Text style={[styles.tileSub, { color: colors.textMuted }]}>Essential obligations</Text>
-              </Card>
-              <Card style={styles.tile}>
-                <Text style={[styles.tileLabel, { color: colors.textMuted }]}>Invested</Text>
-                <Text style={[styles.tileVal, { color: colors.investment }]}>
-                  {formatPaise(data.cashflow.investmentPaise)}
-                </Text>
-                <Text style={[styles.tileSub, { color: colors.textMuted }]}>Actual contributions</Text>
-              </Card>
-            </View>
-
-            {/* Due This Month */}
-            {pendingItems.length > 0 ? (
-              <>
-                <SectionHeader title="Upcoming & Due" />
-                <Card style={{ padding: 0, overflow: 'hidden' }}>
-                  {pendingItems.map((item, idx) => (
-                    <View
-                      key={item.id}
-                      style={[styles.listRow, idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border }]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.rowLabel, { color: colors.textPrimary }]}>{item.label}</Text>
-                        <Text style={[styles.tileSub, { color: colors.textMuted }]}>
-                          {item.subtitle} · {formatPaise(item.amountPaise)}
-                        </Text>
-                      </View>
-                      <Pressable
-                        onPress={() => {
-                          setSelectedPreset({
-                            id: item.id,
-                            label: item.label,
-                            amountPaise: item.amountPaise,
-                            categoryId: item.categoryId,
-                            accountId: item.accountId,
-                            type: item.type,
-                            icon: item.type === 'income' ? 'arrow-down-circle-outline' : 'repeat-outline',
-                          });
-                          setQuickAddOpen(true);
-                        }}
-                        style={[styles.logPill, { backgroundColor: colors.accentSoft }]}
-                      >
-                        <Text style={[styles.logPillText, { color: colors.accent }]}>Log</Text>
-                      </Pressable>
-                    </View>
-                  ))}
-                </Card>
-              </>
-            ) : null}
-          </>
-        )}
-
-        {/* Layer C: Contextual Intelligence */}
-        {data.insights.length > 0 ? (
-          <>
-            <SectionHeader title="Insights" />
-            {data.insights.map((ins) => {
-              const tone =
-                ins.severity === 'positive'
-                  ? { color: colors.income, bg: colors.incomeSoft }
-                  : ins.severity === 'warning'
-                    ? { color: colors.warning, bg: colors.warningSoft }
-                    : { color: colors.info, bg: colors.infoSoft };
-              return (
-                <Card
-                  key={ins.id}
-                  onPress={ins.route ? () => router.push(ins.route as never) : undefined}
-                  style={{ marginBottom: SPACING.sm, padding: SPACING.md }}
-                >
-                  <View style={styles.insightRow}>
-                    <View style={[styles.insightIcon, { backgroundColor: tone.bg }]}>
-                      <Ionicons name={ins.icon as keyof typeof Ionicons.glyphMap} size={18} color={tone.color} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.rowLabel, { color: colors.textPrimary }]}>{ins.title}</Text>
-                      <Text style={[styles.insightDetail, { color: colors.textSecondary }]}>{ins.detail}</Text>
-                    </View>
-                    {ins.route ? (
-                      <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-                    ) : null}
-                  </View>
-                </Card>
-              );
-            })}
-          </>
-        ) : null}
-
-        {/* Recent Activity */}
-        {recentTx.length > 0 ? (
-          <>
-            <SectionHeader
-              title="Recent Activity"
-              actionLabel="See all"
-              onAction={() => router.push('/transactions')}
-            />
-            <Card style={{ padding: 0, overflow: 'hidden' }}>
-              {recentTx.map((tx, idx) => {
-                const cat = categories.find((c) => c.id === tx.categoryId);
-                const isPos = tx.type === 'income' || tx.type === 'refund' || tx.type === 'borrow' || (tx.type === 'repayment' && tx.amountPaise > 0);
-                const isNeutral = tx.type === 'transfer';
-                return (
-                  <View
-                    key={tx.id}
-                    style={[styles.listRow, idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border }]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.rowLabel, { color: colors.textPrimary }]} numberOfLines={1}>
-                        {tx.description}
-                      </Text>
-                      <Text style={[styles.tileSub, { color: colors.textMuted }]}>
-                        {cat?.name ?? tx.type} · {formatShortDate(tx.occurredAt)}
-                      </Text>
-                    </View>
-                    <Text
-                      style={[
-                        styles.rowVal,
-                        { color: isNeutral ? colors.textSecondary : isPos ? colors.income : colors.textPrimary },
-                      ]}
-                    >
-                      {isNeutral ? formatPaise(tx.amountPaise) : `${isPos ? '+' : '-'}${formatPaise(Math.abs(tx.amountPaise))}`}
-                    </Text>
-                  </View>
-                );
-              })}
-            </Card>
-          </>
-        ) : null}
-
-        <View style={{ height: 92 }} />
-      </ScrollView>
-
-      <Pressable
-        onPress={() => {
-          setSelectedPreset(null);
-          setQuickAddOpen(true);
-        }}
-        style={[styles.fab, { backgroundColor: colors.accent }]}
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: Math.max(112, insets.bottom + 98) }}
+        showsVerticalScrollIndicator={false}
       >
-        <Ionicons name="add" size={28} color={colors.textInverse} />
-      </Pressable>
+        {/* Editorial Emerald Hero Card */}
+        <HeroBackdrop borderRadius={32}>
+          <View style={[styles.heroInner, { paddingTop: Math.max(18, insets.top + 10) }]}>
+            {/* Top Bar */}
+            <View style={styles.heroTopBar}>
+              <View style={styles.brandRow}>
+                <View style={[styles.brandPill, { backgroundColor: colors.heroGlass, borderColor: colors.heroGlassBorder }]}>
+                  <VaultLogo size={16} variant="mark" />
+                  <Text style={styles.brandPillText}>Vault · {formatMonthLabel(currentMonth, 'short')}</Text>
+                </View>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Pressable
+                  onPress={() => void setSetting(SETTING_KEYS.PRIVACY_HIDDEN, String(!hidden))}
+                  style={[styles.heroCircleBtn, { backgroundColor: colors.heroGlass, borderColor: colors.heroGlassBorder }]}
+                  accessibilityLabel={hidden ? 'Show balances' : 'Hide balances'}
+                >
+                  <Ionicons name={hidden ? 'eye-off-outline' : 'eye-outline'} size={17} color="#FFFFFF" />
+                </Pressable>
+                {pinEnabled ? (
+                  <Pressable
+                    onPress={lockNow}
+                    style={[styles.heroCircleBtn, { backgroundColor: colors.heroGlass, borderColor: colors.heroGlassBorder }]}
+                    accessibilityLabel="Lock Vault"
+                  >
+                    <Ionicons name="lock-closed-outline" size={17} color="#FFFFFF" />
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={() => safePush('/settings')}
+                  style={[styles.heroCircleBtn, { backgroundColor: colors.heroGlass, borderColor: colors.heroGlassBorder }]}
+                  accessibilityLabel="Settings"
+                >
+                  <Ionicons name="settings-outline" size={17} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            </View>
 
-      <QuickAddModal
-        visible={quickAddOpen}
-        initialPreset={selectedPreset}
-        onClose={() => {
-          setQuickAddOpen(false);
-          setSelectedPreset(null);
-        }}
-      />
+            {/* Hero Balance */}
+            <View style={styles.heroBalanceBlock}>
+              <Text style={styles.heroLabel}>Total balance</Text>
+              {hidden ? (
+                <Text style={[TYPE.display, { color: colors.heroText, fontSize: 42, lineHeight: 48 }]}>
+                  ₹••••••
+                </Text>
+              ) : (
+                <SplitAmount
+                  amountPaise={vm.snapshot.totalBalancePaise}
+                  size={42}
+                  color={colors.heroText}
+                  mutedColor={colors.heroTextMuted}
+                  showDecimals
+                />
+              )}
+
+              {/* Compact month flow pill */}
+              <View style={styles.heroPillRow}>
+                <View style={[styles.flowPill, { backgroundColor: colors.heroGlass }]}>
+                  <Ionicons name="trending-up" size={12} color="#8DF2C4" />
+                  <Text style={styles.flowPillText}>
+                    {money(vm.monthCashflow.incomePaise)} in
+                  </Text>
+                </View>
+                <View style={[styles.flowPill, { backgroundColor: colors.heroGlass }]}>
+                  <Ionicons name="trending-down" size={12} color="#FFB4B4" />
+                  <Text style={styles.flowPillText}>
+                    {money(vm.monthCashflow.netExpensePaise)} spent
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Subtle Organic Area Sparkline */}
+            <View style={styles.waveWrap}>
+              <HeroAreaWave values={waveValues} height={58} />
+            </View>
+
+            {/* Allocation Split Bar */}
+            <View style={styles.heroSplitWrap}>
+              <AllocationBar
+                totalBalancePaise={vm.snapshot.totalBalancePaise}
+                unallocatedBalancePaise={vm.snapshot.unallocatedBalancePaise}
+                poolBalances={vm.activePoolBalances}
+                height={6}
+              />
+              <View style={styles.heroSplitNums}>
+                <Pressable onPress={() => safePush('/flow/allocate')}>
+                  <Text style={styles.heroMiniLabel}>Unallocated</Text>
+                  <Text style={styles.heroMiniVal}>{money(vm.snapshot.unallocatedBalancePaise)}</Text>
+                </Pressable>
+                <Pressable onPress={() => safePush('/(tabs)/pools')} style={{ alignItems: 'flex-end' }}>
+                  <Text style={styles.heroMiniLabel}>In Pools</Text>
+                  <Text style={styles.heroMiniVal}>{money(vm.snapshot.totalAllocatedPaise)}</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {/* Frosted Pill Action Bar */}
+            <View style={styles.heroActions}>
+              <Pressable
+                onPress={() => safePush({ pathname: '/flow/entry', params: { type: 'income' } })}
+                style={({ pressed }) => [
+                  styles.heroPrimaryBtn,
+                  { backgroundColor: colors.heroGlass, borderColor: colors.heroGlassBorder, opacity: pressed ? 0.78 : 1 },
+                ]}
+              >
+                <Ionicons name="arrow-down-outline" size={16} color="#FFFFFF" />
+                <Text style={styles.heroBtnText}>Income</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => safePush({ pathname: '/flow/entry', params: { type: 'expense' } })}
+                style={({ pressed }) => [
+                  styles.heroPrimaryBtn,
+                  { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF', opacity: pressed ? 0.85 : 1 },
+                ]}
+              >
+                <Ionicons name="arrow-up-outline" size={16} color={colors.heroTop} />
+                <Text style={[styles.heroBtnText, { color: colors.heroTop }]}>Expense</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => safePush('/flow/transfer')}
+                style={({ pressed }) => [
+                  styles.heroIconAction,
+                  { backgroundColor: colors.heroGlass, borderColor: colors.heroGlassBorder, opacity: pressed ? 0.78 : 1 },
+                ]}
+                accessibilityLabel="Transfer between pools"
+              >
+                <Ionicons name="swap-horizontal-outline" size={18} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          </View>
+        </HeroBackdrop>
+
+        {/* Crisp Light Editorial Content Below */}
+        <View style={styles.body}>
+          {/* Fresh Install Prompt */}
+          {vm.isFreshStart ? (
+            <View style={[styles.calloutCard, { backgroundColor: colors.calloutBg }]}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={[TYPE.caption, { color: colors.calloutText, fontFamily: FONT.bold, opacity: 0.75 }]}>
+                  ✦ Welcome to Vault
+                </Text>
+                <Text style={[TYPE.headline, { color: colors.calloutText, fontSize: 17 }]}>
+                  Record your first rupee to begin
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => safePush({ pathname: '/flow/entry', params: { type: 'opening_balance' } })}
+                style={[styles.calloutBtn, { backgroundColor: colors.calloutBtnBg }]}
+              >
+                <Text style={[TYPE.label, { color: colors.calloutBtnText }]}>Start</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {/* CashPilot-style Unallocated Highlight Card */}
+          {!vm.isFreshStart && vm.snapshot.unallocatedBalancePaise > 0 ? (
+            <View style={[styles.calloutCard, { backgroundColor: colors.calloutBg }]}>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={[TYPE.caption, { color: colors.calloutText, fontFamily: FONT.bold, opacity: 0.75 }]}>
+                  ✦ Ready to assign
+                </Text>
+                <Text style={[TYPE.headline, TYPE.tabular, { color: colors.calloutText, fontSize: 17 }]}>
+                  {money(vm.snapshot.unallocatedBalancePaise)} unallocated
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => safePush('/flow/allocate')}
+                style={[styles.calloutBtn, SHADOW.soft, { backgroundColor: colors.calloutBtnBg }]}
+              >
+                <Text style={[TYPE.label, { color: colors.calloutBtnText }]}>Allocate</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {/* Month-End Review Prompt */}
+          {vm.previousUnreviewedMonth ? (
+            <Pressable
+              onPress={() =>
+                safePush({ pathname: '/flow/month-review', params: { month: vm.previousUnreviewedMonth! } })
+              }
+              style={[styles.reviewBanner, { backgroundColor: colors.warningSoft }]}
+            >
+              <Ionicons name="calendar-outline" size={18} color={colors.warning} />
+              <Text style={[TYPE.label, { color: colors.warning, flex: 1 }]}>
+                Review {formatMonthLabel(vm.previousUnreviewedMonth)} rollover
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.warning} />
+            </Pressable>
+          ) : null}
+
+          {/* 2-Column Bento Pool Grid */}
+          <View>
+            <View style={styles.sectionHeader}>
+              <Text style={[TYPE.titleMedium, { color: colors.textPrimary }]}>Pools</Text>
+              <Pressable onPress={() => safePush('/(tabs)/pools')} hitSlop={8}>
+                <Text style={[TYPE.label, { color: colors.textMuted }]}>View All</Text>
+              </Pressable>
+            </View>
+
+            {vm.activePoolBalances.length === 0 ? (
+              <EmptyState
+                icon="layers-outline"
+                title="No active pools"
+                message="Create a pool to start setting money aside by purpose."
+                actionLabel="Create pool"
+                onAction={() => safePush('/pool/edit')}
+              />
+            ) : (
+              <View style={styles.bentoGrid}>
+                {vm.activePoolBalances.slice(0, 4).map((pb) => {
+                  const spent = monthSpendByPool.get(pb.pool.id) ?? 0;
+                  const progress = pb.pool.targetBalancePaise
+                    ? pb.availableBalancePaise / pb.pool.targetBalancePaise
+                    : null;
+
+                  return (
+                    <Pressable
+                      key={pb.pool.id}
+                      onPress={() => safePush(`/pool/${pb.pool.id}`)}
+                      style={({ pressed }) => [
+                        styles.bentoTile,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                          opacity: pressed ? 0.85 : 1,
+                          transform: [{ scale: pressed ? 0.98 : 1 }],
+                        },
+                      ]}
+                    >
+                      <View style={styles.bentoTop}>
+                        <Text style={[TYPE.label, { color: colors.textSecondary, flex: 1 }]} numberOfLines={1}>
+                          {pb.pool.name}
+                        </Text>
+                        <View
+                          style={[
+                            styles.bentoIconDot,
+                            { backgroundColor: hexWithAlpha(pb.pool.color, '1A') },
+                          ]}
+                        >
+                          <Ionicons
+                            name={pb.pool.icon as keyof typeof Ionicons.glyphMap}
+                            size={15}
+                            color={pb.pool.color}
+                          />
+                        </View>
+                      </View>
+
+                      {hidden ? (
+                        <Text style={[TYPE.titleMedium, { color: colors.textPrimary, fontSize: 22 }]}>
+                          ₹••••
+                        </Text>
+                      ) : (
+                        <SplitAmount
+                          amountPaise={pb.availableBalancePaise}
+                          size={23}
+                          color={pb.availableBalancePaise < 0 ? colors.expense : colors.textPrimary}
+                          mutedColor={colors.textMuted}
+                          showDecimals={false}
+                        />
+                      )}
+
+                      {progress !== null ? (
+                        <View style={{ gap: 5, marginTop: 2 }}>
+                          <ProgressBar progress={progress} color={pb.pool.color} height={4} />
+                          <Text style={[TYPE.caption, TYPE.tabular, { color: colors.textMuted, fontSize: 11 }]}>
+                            Goal {money(pb.pool.targetBalancePaise!)}
+                          </Text>
+                        </View>
+                      ) : (
+                        <Text style={[TYPE.caption, TYPE.tabular, { color: spent > 0 ? colors.expense : colors.textMuted, fontSize: 11 }]}>
+                          {spent > 0 ? `↘ ${money(spent)} this mo` : 'No spend yet'}
+                        </Text>
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+
+          {/* Upcoming Bills */}
+          {vm.upcomingBills.length > 0 ? (
+            <View>
+              <View style={styles.sectionHeader}>
+                <Text style={[TYPE.titleMedium, { color: colors.textPrimary }]}>
+                  Upcoming Bills
+                </Text>
+                <Pressable onPress={() => safePush('/(tabs)/bills')} hitSlop={8}>
+                  <Text style={[TYPE.label, { color: colors.textMuted }]}>View All</Text>
+                </Pressable>
+              </View>
+              <SurfaceGroup style={{ borderRadius: RADIUS.lg }}>
+                {vm.upcomingBills.map((v, idx) => {
+                  const overdue = v.displayStatus === 'overdue';
+                  return (
+                    <React.Fragment key={v.instance.id}>
+                      {idx > 0 ? <Divider inset={62} /> : null}
+                      <Pressable
+                        onPress={() => safePush(`/bill/${v.instance.id}`)}
+                        style={({ pressed }) => [
+                          styles.billRow,
+                          { backgroundColor: pressed ? colors.surfacePressed : 'transparent' },
+                        ]}
+                      >
+                        <PoolBadge
+                          icon={overdue ? 'alert-circle-outline' : 'receipt-outline'}
+                          color={overdue ? colors.warning : colors.accent}
+                          size={40}
+                        />
+                        <View style={{ flex: 1, gap: 3 }}>
+                          <Text style={[TYPE.headline, { color: colors.textPrimary, fontSize: 15 }]}>
+                            {v.definition.name}
+                          </Text>
+                          <StatusPill
+                            label={overdue ? 'Overdue' : `Due ${formatShortDate(v.instance.dueDate)}`}
+                            tone={overdue ? 'warning' : 'neutral'}
+                          />
+                        </View>
+                        <Text style={[TYPE.headline, TYPE.tabular, { color: colors.textPrimary, fontSize: 15 }]}>
+                          {formatPaise(v.instance.expectedAmountPaise)}
+                        </Text>
+                      </Pressable>
+                    </React.Fragment>
+                  );
+                })}
+              </SurfaceGroup>
+            </View>
+          ) : null}
+
+          {/* Open Debts Summary (only shown when active) */}
+          {debtSummary.openCount > 0 ? (
+            <Pressable
+              onPress={() => safePush('/settings/debts')}
+              style={[styles.reviewBanner, { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border }]}
+            >
+              <PoolBadge icon="people-outline" color={colors.accent} size={36} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[TYPE.label, { color: colors.textPrimary }]}>
+                  Debts & IOUs ({debtSummary.openCount})
+                </Text>
+                <Text style={[TYPE.caption, TYPE.tabular, { color: colors.textSecondary }]}>
+                  {debtSummary.toTake > 0 ? `Take ${money(debtSummary.toTake)}` : ''}
+                  {debtSummary.toTake > 0 && debtSummary.toGive > 0 ? ' · ' : ''}
+                  {debtSummary.toGive > 0 ? `Give ${money(debtSummary.toGive)}` : ''}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
+
+          {/* Recent Transactions */}
+          <View>
+            <View style={styles.sectionHeader}>
+              <Text style={[TYPE.titleMedium, { color: colors.textPrimary }]}>Recent Activity</Text>
+              <Pressable onPress={() => safePush('/(tabs)/transactions')} hitSlop={8}>
+                <Text style={[TYPE.label, { color: colors.textMuted }]}>View All</Text>
+              </Pressable>
+            </View>
+            <SurfaceGroup style={{ borderRadius: RADIUS.lg }}>
+              {vm.recentActivity.length === 0 ? (
+                <View style={{ padding: SPACE.xl, alignItems: 'center' }}>
+                  <Text style={[TYPE.body, { color: colors.textMuted }]}>
+                    No entries recorded yet.
+                  </Text>
+                </View>
+              ) : (
+                vm.recentActivity.map((item, idx) => (
+                  <React.Fragment key={item.id}>
+                    {idx > 0 ? <Divider inset={68} /> : null}
+                    <ActivityRow
+                      item={item}
+                      poolMap={poolMap}
+                      categoryMap={categoryMap}
+                      onPress={() => safePush('/(tabs)/transactions')}
+                    />
+                  </React.Fragment>
+                ))
+              )}
+            </SurfaceGroup>
+          </View>
+        </View>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  scroll: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.sm },
-  segment: { flexDirection: 'row', borderRadius: RADIUS.md, padding: 3, marginBottom: SPACING.lg },
-  segBtn: { flex: 1, paddingVertical: 8, borderRadius: RADIUS.sm, alignItems: 'center' },
-  heroBlock: { paddingVertical: SPACING.sm, marginBottom: SPACING.lg },
-  heroLabel: { fontSize: FONT_SIZE.xs, fontWeight: '700', letterSpacing: 1 },
-  heroAmount: { fontSize: 38, fontWeight: '800', letterSpacing: -1, marginTop: 4 },
-  heroSubRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, marginTop: 4 },
-  heroSub: { fontSize: FONT_SIZE.sm, fontWeight: '600' },
-  heroDot: { fontSize: FONT_SIZE.sm },
-  grid: { flexDirection: 'row', gap: SPACING.md, marginBottom: SPACING.md },
-  tile: { flex: 1, padding: SPACING.md },
-  tileLabel: { fontSize: FONT_SIZE.xs, fontWeight: '600' },
-  tileVal: { fontSize: FONT_SIZE.xl, fontWeight: '700', marginTop: 4, letterSpacing: -0.3 },
-  tileSub: { fontSize: FONT_SIZE.xs, marginTop: 2 },
-  listRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: SPACING.md, gap: SPACING.md },
-  rowLeft: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
-  rowLabel: { fontSize: FONT_SIZE.md, fontWeight: '600' },
-  rowVal: { fontSize: FONT_SIZE.md, fontWeight: '700' },
-  cardTitle: { fontSize: FONT_SIZE.md, fontWeight: '700' },
-  body: { fontSize: FONT_SIZE.sm, lineHeight: 20 },
-  setupRow: { flexDirection: 'row', gap: SPACING.sm, marginTop: SPACING.md },
-  setupChip: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: SPACING.sm, borderRadius: RADIUS.md },
-  setupChipText: { fontSize: FONT_SIZE.xs, fontWeight: '700' },
-  monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: SPACING.md },
-  monthBtn: { width: 36, height: 36, borderRadius: RADIUS.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  monthText: { fontSize: FONT_SIZE.md, fontWeight: '700' },
-  logPill: { paddingHorizontal: SPACING.md, paddingVertical: 6, borderRadius: RADIUS.pill },
-  logPillText: { fontSize: FONT_SIZE.xs, fontWeight: '700' },
-  insightRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md },
-  insightIcon: { width: 36, height: 36, borderRadius: RADIUS.md, alignItems: 'center', justifyContent: 'center' },
-  insightDetail: { fontSize: FONT_SIZE.xs, marginTop: 2, lineHeight: 17 },
-  fab: { position: 'absolute', right: SPACING.xl, bottom: SPACING.xl, width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', elevation: 4 },
+  heroInner: {
+    paddingHorizontal: SPACE.xl,
+    paddingBottom: SPACE.xl,
+  },
+  heroTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  brandPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    height: 32,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+  },
+  brandPillText: {
+    fontFamily: FONT.semibold,
+    color: '#FFFFFF',
+    fontSize: 12,
+    letterSpacing: 0.2,
+  },
+  heroCircleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroBalanceBlock: {
+    marginTop: SPACE.xl,
+    gap: 4,
+  },
+  heroLabel: {
+    fontFamily: FONT.medium,
+    color: 'rgba(255,255,255,0.74)',
+    fontSize: 13,
+  },
+  heroPillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 8,
+  },
+  flowPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+  },
+  flowPillText: {
+    fontFamily: FONT.semibold,
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  waveWrap: {
+    marginTop: SPACE.sm,
+    marginHorizontal: -SPACE.xl,
+  },
+  heroSplitWrap: {
+    marginTop: SPACE.sm,
+    gap: 8,
+  },
+  heroSplitNums: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  heroMiniLabel: {
+    fontFamily: FONT.medium,
+    color: 'rgba(255,255,255,0.65)',
+    fontSize: 11,
+  },
+  heroMiniVal: {
+    fontFamily: FONT.bold,
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
+    marginTop: 1,
+  },
+  heroActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: SPACE.lg,
+  },
+  heroPrimaryBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  heroIconAction: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroBtnText: {
+    fontFamily: FONT.semibold,
+    color: '#FFFFFF',
+    fontSize: 14,
+  },
+  body: {
+    paddingHorizontal: SPACE.xl,
+    paddingTop: SPACE.xl,
+    gap: SPACE.xl,
+  },
+  calloutCard: {
+    borderRadius: RADIUS.lg,
+    padding: SPACE.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  calloutBtn: {
+    paddingHorizontal: 16,
+    height: 38,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reviewBanner: {
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACE.lg,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACE.md,
+  },
+  bentoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  bentoTile: {
+    width: '48%',
+    flexGrow: 1,
+    minWidth: '46%',
+    borderRadius: RADIUS.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: SPACE.lg,
+    gap: 10,
+  },
+  bentoTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  bentoIconDot: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  billRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: SPACE.lg,
+    paddingVertical: 13,
+    gap: 12,
+  },
 });

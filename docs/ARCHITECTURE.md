@@ -1,32 +1,47 @@
-# Vault Architecture (v2 — Three-Layer Wealth System)
+# Vault Architecture (Ground-Up Rebuild — Schema v1, `vault_v2.db`)
 
-Vault is an offline-first, Android-first personal financial management and wealth-building application built with **Expo SDK 58**, **React Native 0.88**, **TypeScript (strict mode)**, **Expo Router**, **Expo SQLite**, **Zustand**, **Zod**, and **react-native-svg**.
+Vault uses a clean, feature-oriented separation of concerns:
 
-## Three Independent but Connected Layers
+```text
+src/
+├── domain/        Pure TypeScript business rules (zero React / SQLite imports)
+├── persistence/   SqlDatabase interface, Expo SQLite adapter, DDL, typed repos
+├── application/   Zod-validated atomic use-cases & screen selectors
+├── state/         Lightweight Zustand store (hydrated snapshot, theme, lock state)
+├── services/      Device capabilities (security, notifications, local backup/restore)
+├── design/        Quiet Ledger tokens (Light & Dark), ThemeProvider, reusable primitives
+└── app/           Expo Router screens (5 tabs + focused modal flows + settings)
+```
 
-1. **Layer A — Actual Financial Position**
-   - `accounts` (with separate `type` and `purpose`), `transactions` (immutable ledger supporting `income`, `expense`, `transfer`, `investment`, `savings`, `refund`, `adjustment`, `lend`, `borrow`, `repayment`), `assets` (manual valuations for mutual funds, stocks, ETFs, FD, gold, property), `debts` & `debt_repayments`.
-2. **Layer B — Money Management (Financial Pools)**
-   - `financial_pools` (6 defaults: `General Available`, `Monthly Spending`, `Future Goals`, `Investment Reserve`, `Long-Term Savings`, `Emergency Fund` + custom pools).
-   - `pool_movements` (immutable ledger of allocations, withdrawals, rollovers, and recovery replenishments).
-   - `recovery_plans` (optional gradual replenishment after tapping protected pools).
-   - Pool allocations **never** invent money or create fake bank transactions.
-3. **Layer C — Financial Intelligence**
-   - `src/engine/intelligence.ts` surfaces unassigned cash, investment reserve readiness, emergency fund months covered, savings rate, pending debts, and active recovery plans.
+## Canonical Accounting Model
 
-## Core Modules
+- All monetary values are integer **paise** (`1 INR = 100 paise`).
+- `unallocatedBalance` is a first-class concept (not a special fake pool).
+- Balances are derived directly from `transactions` (non-deleted) and `pool_transfers` — no cached balance columns that can drift:
+  - `totalBalance = unallocatedBalance + sum(pool.availableBalance)`
+- Allocations, deallocations, pool transfers, and rollovers never change `totalBalance` and never count as income or spending.
+- Soft-deletes and edits write entries to `transaction_audit`.
+- Every multi-record command executes inside `withExclusiveTransactionAsync` and validates `idempotency_key` to protect against partial writes and duplicate taps.
 
-- `src/engine/money.ts` — Integer paise parsing, Indian formatting, Largest Remainder Method allocation.
-- `src/engine/date.ts` — Month boundaries, leap years, progress helpers.
-- `src/engine/calculations.ts` — Account balances (incl. lend/borrow/repayment & credit card double-count prevention), Net Worth (with manual assets & receivables), income schedules (CTC reference-only), mandatory expense normalization, adaptive budgeting.
-- `src/engine/pools.ts` — Pool balance derivation, fixed + percentage monthly suggestions, **Withdrawal Priority Engine**, and month-end rollover instructions.
-- `src/engine/envelopes.ts` — Waterfall overspend logic & cumulative carryover calculations.
-- `src/db/schema.ts` & `src/db/database.ts` — Normalized SQLite **v5** schema with non-destructive migrations (`ensureColumn` + `CREATE TABLE IF NOT EXISTS` + idempotent pool seeding).
+## SQLite Database (`vault_v2.db`)
 
-## Navigation (5-Tab Shell)
+Opened under a dedicated filename so any legacy `vault.db` on a test device is never overwritten or corrupted.
 
-1. **Overview** (`src/app/(tabs)/index.tsx`) — Global & Monthly cockpit, onboarding prompt when empty, insights.
-2. **Money** (`src/app/(tabs)/money.tsx`) — **Pools** | **Accounts** | **Planner** (Withdrawal Priority Engine + Rollover + Recovery Plans).
-3. **Activity** (`src/app/(tabs)/transactions.tsx`) — Search, filter, delete confirmation, Quick Add.
-4. **Goals** (`src/app/(tabs)/goals.tsx`) — Flexible targets with no penalty for skipping a month.
-5. **More** (`src/app/(tabs)/settings.tsx`) — Assets, Income, Bills, Debts, Analytics, Backup & Restore, Theme, PIN & Biometrics.
+Tables (Schema v1):
+- `schema_migrations`
+- `pools` & `pool_categories`
+- `categories`
+- `transactions` & `transaction_audit`
+- `pool_transfers` (with unique `rollover_action_key` for idempotent month-end reviews)
+- `allocation_presets`
+- `bill_definitions` & `bill_instances` (unique `linked_transaction_id` prevents double-counting)
+- `month_reviews`
+- `app_settings`
+- `backup_metadata`
+
+## Starter Pools (Editable, Non-Special-Case)
+
+Seeded once on fresh install:
+- **Savings** (`accumulate`)
+- **Bills** (`accumulate`, linked to rent/utilities/internet/subscriptions)
+- **Lifestyle** (`return_remainder`)

@@ -1,25 +1,25 @@
 # Vault
 
-Offline-first, local-data-first personal finance management app for Android built with React Native, Expo SDK 58, TypeScript (strict mode), Expo Router, and Expo SQLite.
+Offline-first, Android-first pool-based personal money management application rebuilt from the ground up with **Expo SDK 58**, **React Native 0.88**, **TypeScript (strict mode)**, **Expo Router**, **Expo SQLite**, **Zustand**, **Zod**, and `react-native-svg`.
 
-## Key Features
+> **I receive money → I allocate it into pools → I spend from those pools → I track everything → My remaining money accumulates.**
 
-- **Dashboard**: Instantly answers liquid balance, net worth, safe daily spend, net spent, saved & invested, reserved mandatory bills, and plan status.
-- **Transactions & Quick Add**: Ledger supporting income, expense, transfer, investment, savings, refund, and adjustment with one-tap presets (Lunch ₹150, Metro ₹50, Coffee ₹100).
-- **Automatic Budget Allocation**: Priority-based engine using integer paise and the Largest Remainder Method (default 33.33% Emergency / 33.33% Investments / 22.22% Lifestyle / 11.12% Future Purchases). Never silently reduces protected minimums.
-- **Adaptive Budgeting**: Monitors spending pace, daily allowance, month-end projection, and overspending risk.
-- **Income & Compulsory Expenses**: Scheduled income changes (e.g., internship stipend vs future salary; CTC is reference-only and never treated as take-home) and essential vs optional recurring bills.
-- **Accounts**: Multiple savings, bank, cash, credit card, and investment accounts calculated strictly from the transaction ledger without double-counting transfers or credit card bill payments.
-- **Financial Goals**: Track Emergency Fund, Laptop, Vacation, and Investment targets with monthly contribution suggestions.
-- **Analytics**: Lightweight SVG charts (6-month Income vs Expenses bar chart, Category Donut, Savings Trend sparkline, Net Worth breakdown).
-- **Security**: Salted SHA-256 PIN lock stored in Android Keystore via `expo-secure-store`, optional `BiometricPrompt` unlock, lock on restart/background, and notification privacy toggle.
-- **Backup & Restore**: Explicit user-initiated encrypted local snapshots with ~48-hour reminder notifications (no silent background uploads).
+## Core Principles
 
-## Documentation
+- **Manual control:** Nothing moves automatically — income, allocations, transfers, expenses, refunds, bill payments, and rollovers all require explicit user confirmation.
+- **Exact integer paise accounting:** Zero floating-point math for money; Indian Rupee display formatting (`₹1,26,000.50`).
+- **Canonical invariant:** `totalBalance = unallocatedBalance + sum(pool.availableBalance)` derived deterministically from committed ledger records.
+- **Offline-first & private:** All data stays on-device in SQLite (`vault_v2.db`). No backend, login, ads, or analytics.
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [Backup & Recovery](docs/BACKUP.md)
-- [Installation & Build](docs/INSTALL.md)
+## Screens & Flows
+
+1. **Home** — Unboxed balance hero, proportional allocation strip, Unallocated vs. In Pools split, manual actions (`Income`, `Expense`, `Allocate`, `Transfer`), upcoming bills, recent activity.
+2. **Pools** — Active & archived purpose pools (starter: **Savings**, **Bills**, **Lifestyle**, all editable using the same domain model), custom icons/colors, targets, rollover policies, pool detail history.
+3. **Ledger** — Searchable, filterable chronological history grouped by month with distinct signs for income, expenses, refunds, allocations, transfers, and corrections.
+4. **Bills** — Upcoming, overdue, and paid views; recurring schedule generation (never auto-pays); mark paid by recording or linking an actual expense without double-counting.
+5. **Insights** — 6-month Income vs. Spending bar chart, spending by pool/category, pool balance history, recurring monthly bill total (allocations explicitly excluded from spending).
+6. **Guided Flows** — Manual Entry (with override protection), Allocate (mixed `₹`/`%`, saved presets, transparent Bills recommendation), Transfer (live before/after preview), and idempotent Month-End Review.
+7. **Settings** — System/Light/Dark themes, Allocation Presets, Categories, App Lock (salted iterated SHA-256 PIN + Biometrics + lockout throttling), local checksum-verified Backup & previewed Restore, and local Bill reminders.
 
 ## Verification
 
@@ -27,3 +27,9 @@ Offline-first, local-data-first personal finance management app for Android buil
 npm run typecheck
 npm test
 ```
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Backup & Recovery](docs/BACKUP.md)
+- [Installation & Build](docs/INSTALL.md)
